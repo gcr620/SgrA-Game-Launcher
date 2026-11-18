@@ -1,6 +1,6 @@
 # ------------------------------------------------------------
 # gui.py
-# The graphical window of GameLibrary: a grid of game tiles.
+# The graphical window of SgrA: a grid of game tiles.
 # Works with keyboard, mouse/touch and game controller.
 # ------------------------------------------------------------
 
@@ -100,7 +100,7 @@ def run():
 
     pygame.init()  # starts pygame (and its controller support)
     screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
-    pygame.display.set_caption("GameLibrary")
+    pygame.display.set_caption("SgrA")
 
     title_font = pygame.font.SysFont("segoeui", 44, bold=True)
     hint_font = pygame.font.SysFont("segoeui", 20)
@@ -228,7 +228,7 @@ def run():
         # --- 2) Draw the frame ---
         screen.fill(BACKGROUND)
 
-        title = title_font.render("GAMELIBRARY", True, TEXT_COLOR)
+        title = title_font.render("SgrA", True, TEXT_COLOR)
         screen.blit(title, (GAP, 20))
 
         # Number of games and controller status, on the right.
