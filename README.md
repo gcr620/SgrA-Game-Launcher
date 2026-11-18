@@ -21,3 +21,5 @@ Hope it goes well.
 - Graphical interface with a game grid, optimized for handhelds
 - Cover images, search, favorites and filters
 - Support for Epic Games, GOG, Xbox and other platforms
+
+test
