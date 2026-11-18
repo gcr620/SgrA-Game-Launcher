@@ -8,6 +8,8 @@ It is designed mainly for handheld gaming PCs such as the ROG Ally and similar
 devices, so the interface will be built with small screens, touch input and
 controller navigation in mind.
 
+Hope it goes well.
+
 ## Current status
 
 - Windows only, written in Python
