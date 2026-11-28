@@ -7,7 +7,7 @@
 import pygame   # the library that draws the window and reads keyboard/mouse/controller
 
 # We reuse the code we already wrote in the other files.
-from steam_scanner import scan_steam_games
+from steam_scanner import scan_steam_games, find_steam_folder
 from covers import add_covers
 from main import launch_game
 
@@ -128,7 +128,7 @@ def run():
 
     # Download the covers we do not have yet. The first time it can take a while
     # (you can follow the progress in the terminal); the next times it is instant.
-    add_covers(games)
+    add_covers(games, find_steam_folder())
 
     pygame.init()  # starts pygame (and its controller support)
     screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
