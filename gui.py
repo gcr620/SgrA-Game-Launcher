@@ -2,7 +2,7 @@
 # gui.py
 # The graphical window of SgrA: a grid of game covers.
 # Works with keyboard, mouse/touch and game controller.
-# It has a search box and a list of favorites.
+# It has a search box, favorites and custom tabs.
 # ------------------------------------------------------------
 
 import math     # used to draw the favorite star
@@ -12,6 +12,8 @@ import pygame   # the library that draws the window and reads keyboard/mouse/con
 from steam_scanner import scan_steam_games, find_steam_folder
 from covers import add_covers
 from favorites import game_key, load_favorites, toggle_favorite
+from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, default_tab_name,
+                  name_error, toggle_game)
 from main import launch_game
 
 # --- Settings: easy to change if you want a different look ---
@@ -19,36 +21,47 @@ WINDOW_SIZE = (1280, 780)   # starting size of the window (width, height)
 TILE_WIDTH = 180            # size of each game tile (vertical, like a cover)
 TILE_HEIGHT = 270
 GAP = 24                    # empty space between tiles
-TOP_BAR = 120               # height of the top area (title, search, buttons)
+TOP_BAR = 120               # height of the top area (title, search, tabs)
 BOTTOM_BAR = 40             # height of the bottom area (help text)
 TILE_PADDING = 12           # space between the tile border and its text
 OUTLINE_WIDTH = 4           # thickness of the border around the selected tile
 
-BAR_Y = 30                  # vertical position of the search box and the buttons
+BAR_Y = 30                  # vertical position of the search box and the tabs
 BAR_HEIGHT = 40             # their height
 SEARCH_WIDTH = 300          # width of the search box
-BADGE_SIZE = 36             # size of the dark circle behind the favorite star
+BADGE_SIZE = 36             # size of the dark circle behind the star and the "+"
+PANEL_WIDTH = 340           # width of the side panel "Add to tab"
+PANEL_ROW_HEIGHT = 52       # height of each row of the side panel
+TOAST_MILLISECONDS = 2200   # how long the small messages stay on screen
 
 # Colors are written as (red, green, blue), each number from 0 to 255.
 BACKGROUND = (18, 18, 24)
 TILE_COLOR = (40, 42, 58)
+PANEL_COLOR = (28, 30, 42)
 SELECTED_COLOR = (70, 110, 230)
 TEXT_COLOR = (240, 240, 245)
 HINT_COLOR = (140, 140, 160)
 BOX_COLOR = (30, 32, 44)
 BOX_BORDER = (60, 62, 80)
 STAR_COLOR = (255, 200, 40)
+CHECK_COLOR = (110, 220, 140)
+ERROR_COLOR = (240, 110, 110)
 
 # The sizes we can use for the game names, from the biggest to the smallest.
 NAME_FONT_SIZES = (26, 22, 19, 16, 14)
 
-# --- Controller settings ---
-STICK_THRESHOLD = 0.6   # how far the stick must be pushed (0 = center, 1 = maximum)
-BUTTON_LAUNCH = 0       # A on an Xbox controller: launch the game
-BUTTON_BACK = 1         # B: go back / quit
-BUTTON_TAB_LEFT = 4     # LB (left shoulder button): change tab
-BUTTON_TAB_RIGHT = 5    # RB (right shoulder button): change tab
-BUTTON_FAVORITE = 3     # Y: add or remove the favorite
+# --- Controller settings (button numbers of an Xbox controller) ---
+STICK_THRESHOLD = 0.6     # how far the stick must be pushed (0 = center, 1 = maximum)
+BUTTON_LAUNCH = 0         # A: launch / confirm
+BUTTON_BACK = 1           # B: go back / cancel
+BUTTON_CONTEXT = 2        # X: open the panel "Add to tab"
+BUTTON_FAVORITE = 3       # Y: add or remove the favorite
+BUTTON_TAB_PREVIOUS = 4   # LB: previous tab
+BUTTON_TAB_NEXT = 5       # RB: next tab
+
+# How the tabs are numbered:
+#   0 = "All", 1 = "Favorites", 2 and more = the custom tabs,
+#   and the last number is the "+" page, where a new tab is created.
 
 
 def wrap_text(text, font, max_width):
@@ -137,17 +150,32 @@ def load_cover_image(path):
     return pygame.transform.smoothscale(image, (TILE_WIDTH, new_height)), "top"
 
 
-def get_visible(games, search_text, favorites_only, favorites):
+def get_allowed_keys(current_tab, favorites, custom_tabs):
+    """Returns the set of games that belong to the current tab,
+    or None if every game is allowed (the "All" tab)."""
+    if current_tab == 0:
+        return None                 # the "All" tab
+    if current_tab == 1:
+        return favorites            # the "Favorites" tab
+
+    index = current_tab - 2         # the custom tabs start from number 2
+    if index < len(custom_tabs):
+        return set(custom_tabs[index]["games"])
+
+    return set()                    # the "+" page: no games to show
+
+
+def get_visible(games, search_text, allowed_keys):
     """Returns the list of positions (in the list "games") of the games to show:
-    only those whose name contains the search text and, if requested,
-    only the favorites."""
+    only those that belong to the current tab and whose name contains the
+    search text."""
     search_lower = search_text.lower()   # lowercase, so "elden" finds "ELDEN RING"
     visible = []
     for index, game in enumerate(games):
         # "a not in b" is True when the text a is NOT contained in the text b.
         if search_lower not in game["name"].lower():
             continue
-        if favorites_only and game_key(game) not in favorites:
+        if allowed_keys is not None and game_key(game) not in allowed_keys:
             continue
         visible.append(index)
     return visible
@@ -170,6 +198,160 @@ def draw_star(surface, center, radius, filled):
         pygame.draw.polygon(surface, (230, 230, 240), points, width=2)
 
 
+def draw_plus(surface, center, size, color):
+    """Draws a "+" sign made of two lines, one horizontal and one vertical."""
+    half = size // 2
+    pygame.draw.line(surface, color, (center[0] - half, center[1]),
+                     (center[0] + half, center[1]), 3)
+    pygame.draw.line(surface, color, (center[0], center[1] - half),
+                     (center[0], center[1] + half), 3)
+
+
+def layout_tab_strip(labels, font):
+    """Calculates the position of each tab button, one after the other.
+    The positions start from x = 0: we move them to the right place later.
+    The last label is the "+" button, which is a bit smaller."""
+    rects = []
+    x = 0
+    for number, label in enumerate(labels):
+        if number == len(labels) - 1:
+            width = 44                                   # the "+" button
+        else:
+            width = max(70, font.size(label)[0] + 32)    # name + some space around it
+        rects.append(pygame.Rect(x, BAR_Y, width, BAR_HEIGHT))
+        x += width + 8
+    return rects
+
+
+def new_dialog(custom_tabs, game_index):
+    """Creates the information needed by the window that asks the name of a new tab.
+    game_index is the game to add to the new tab (or None)."""
+    return {
+        "text": default_tab_name(custom_tabs),  # the proposed name
+        "error": "",                            # the message shown if the name is wrong
+        "fresh": True,                          # True until the user types something
+        "game_index": game_index,
+    }
+
+
+def dim_screen(screen):
+    """Darkens the whole window, to put the attention on a panel or a window."""
+    width, height = screen.get_size()
+    shade = pygame.Surface((width, height), pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 150))   # black, semi-transparent
+    screen.blit(shade, (0, 0))
+
+
+def draw_panel(screen, fonts, game, custom_tabs, selected_row):
+    """Draws the side panel "Add to tab" on the right of the window.
+    Returns the rectangle of the panel and the rectangle of each row (for clicks)."""
+    width, height = screen.get_size()
+    dim_screen(screen)
+
+    panel_rect = pygame.Rect(width - PANEL_WIDTH, 0, PANEL_WIDTH, height)
+    pygame.draw.rect(screen, PANEL_COLOR, panel_rect)
+    pygame.draw.line(screen, BOX_BORDER, panel_rect.topleft, panel_rect.bottomleft, 2)
+
+    x = panel_rect.x + 24
+
+    # Title and name of the game.
+    title = fonts["names"][0].render("Add to tab", True, TEXT_COLOR)
+    screen.blit(title, (x, 24))
+    font, lines = choose_layout(game["name"], fonts["names"], PANEL_WIDTH - 48, 60)
+    for number, line in enumerate(lines):
+        label = font.render(line, True, HINT_COLOR)
+        screen.blit(label, (x, 66 + number * font.get_linesize()))
+
+    if not custom_tabs:
+        note = fonts["small"].render("You have no custom tabs yet.", True, HINT_COLOR)
+        screen.blit(note, (x, 128))
+
+    # The rows: one for each custom tab, plus the last one "New tab".
+    key = game_key(game)
+    rows_top = 160
+    rows_count = len(custom_tabs) + 1
+    max_rows = max(1, (height - rows_top - 70) // PANEL_ROW_HEIGHT)
+    first_row = max(0, selected_row - max_rows + 1)   # simple scrolling
+
+    row_rects = {}
+    for row in range(first_row, min(rows_count, first_row + max_rows)):
+        rect = pygame.Rect(panel_rect.x + 16, rows_top + (row - first_row) * PANEL_ROW_HEIGHT,
+                           PANEL_WIDTH - 32, PANEL_ROW_HEIGHT - 6)
+        row_rects[row] = rect
+
+        color = SELECTED_COLOR if row == selected_row else TILE_COLOR
+        pygame.draw.rect(screen, color, rect, border_radius=10)
+
+        if row < len(custom_tabs):
+            # A square box with a check mark if the game is already in this tab.
+            box = pygame.Rect(rect.x + 14, rect.centery - 11, 22, 22)
+            pygame.draw.rect(screen, TEXT_COLOR, box, width=2, border_radius=4)
+            if key in custom_tabs[row]["games"]:
+                pygame.draw.lines(screen, CHECK_COLOR, False,
+                                  [(box.x + 4, box.y + 11), (box.x + 9, box.y + 17),
+                                   (box.x + 18, box.y + 5)], 3)
+            text = custom_tabs[row]["name"]
+        else:
+            draw_plus(screen, (rect.x + 25, rect.centery), 14, TEXT_COLOR)
+            text = "New tab"
+
+        label = fonts["text"].render(text, True, TEXT_COLOR)
+        screen.blit(label, (rect.x + 52, rect.centery - label.get_height() // 2))
+
+    # Help text at the bottom of the panel.
+    help_1 = fonts["small"].render("Enter / A: add or remove", True, HINT_COLOR)
+    help_2 = fonts["small"].render("B / X / Esc: close", True, HINT_COLOR)
+    screen.blit(help_1, (x, height - 62))
+    screen.blit(help_2, (x, height - 38))
+
+    return panel_rect, row_rects
+
+
+def draw_dialog(screen, fonts, dialog):
+    """Draws the window where the user types the name of a new tab.
+    Returns the rectangles of the two buttons (for clicks)."""
+    width, height = screen.get_size()
+    dim_screen(screen)
+
+    box = pygame.Rect(0, 0, 520, 280)
+    box.center = (width // 2, height // 2)
+    pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=16)
+    pygame.draw.rect(screen, BOX_BORDER, box, width=2, border_radius=16)
+
+    title = fonts["names"][0].render("New tab", True, TEXT_COLOR)
+    screen.blit(title, (box.x + 28, box.y + 22))
+    label = fonts["small"].render("Name your tab:", True, HINT_COLOR)
+    screen.blit(label, (box.x + 28, box.y + 68))
+
+    # The field where the name appears.
+    field = pygame.Rect(box.x + 28, box.y + 96, box.width - 56, 46)
+    pygame.draw.rect(screen, BOX_COLOR, field, border_radius=10)
+    pygame.draw.rect(screen, SELECTED_COLOR, field, width=2, border_radius=10)
+
+    shown = dialog["text"]
+    if (pygame.time.get_ticks() // 500) % 2 == 0:
+        shown += "|"   # the blinking cursor
+    text = fonts["text"].render(shown, True, TEXT_COLOR)
+    screen.blit(text, (field.x + 14, field.centery - text.get_height() // 2))
+
+    # The error message, if there is one.
+    if dialog["error"]:
+        error = fonts["small"].render(dialog["error"], True, ERROR_COLOR)
+        screen.blit(error, (box.x + 28, box.y + 152))
+
+    # The two buttons.
+    create_rect = pygame.Rect(box.x + 28, box.bottom - 66, 220, 44)
+    cancel_rect = pygame.Rect(box.right - 28 - 220, box.bottom - 66, 220, 44)
+    for rect, button_text, color in ((create_rect, "Create (Enter / A)", SELECTED_COLOR),
+                                     (cancel_rect, "Cancel (Esc / B)", TILE_COLOR)):
+        pygame.draw.rect(screen, color, rect, border_radius=10)
+        button_label = fonts["text"].render(button_text, True, TEXT_COLOR)
+        screen.blit(button_label, (rect.centerx - button_label.get_width() // 2,
+                                   rect.centery - button_label.get_height() // 2))
+
+    return {"create": create_rect, "cancel": cancel_rect}
+
+
 def run():
     """Opens the window and keeps it alive until the user closes it."""
     games = sorted(scan_steam_games(), key=lambda game: game["name"].lower())
@@ -179,6 +361,7 @@ def run():
     add_covers(games, find_steam_folder())
 
     favorites = load_favorites()   # the set of favorite games saved last time
+    custom_tabs = load_tabs()      # the custom tabs saved last time
 
     pygame.init()  # starts pygame (and its controller support)
     screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
@@ -188,6 +371,8 @@ def run():
     hint_font = pygame.font.SysFont("segoeui", 20)
     small_font = pygame.font.SysFont("segoeui", 18)
     name_fonts = [pygame.font.SysFont("segoeui", size) for size in NAME_FONT_SIZES]
+    # The fonts used by the panel and the window, kept together in a "dictionary".
+    fonts = {"text": hint_font, "small": small_font, "names": name_fonts}
 
     # We prepare ONCE how every tile will be drawn: its image, and the name
     # (font and lines) if the tile needs it. This keeps the window fast.
@@ -211,15 +396,10 @@ def run():
 
     # The title is always the same: we draw it once and reuse it.
     title = title_font.render("SgrA", True, TEXT_COLOR)
+    search_rect = pygame.Rect(GAP + title.get_width() + 40, BAR_Y, SEARCH_WIDTH, BAR_HEIGHT)
 
-    # The areas of the top bar that can be touched or clicked.
-    search_x = GAP + title.get_width() + 40
-    search_rect = pygame.Rect(search_x, BAR_Y, SEARCH_WIDTH, BAR_HEIGHT)
-    all_rect = pygame.Rect(search_rect.right + 16, BAR_Y, 70, BAR_HEIGHT)
-    favorites_rect = pygame.Rect(all_rect.right + 8, BAR_Y, 130, BAR_HEIGHT)
-
-    # A dark semi-transparent circle, drawn behind the star to make it readable
-    # on top of any cover. SRCALPHA means "this image can be transparent".
+    # A dark semi-transparent circle, drawn behind the star and the "+" to make
+    # them readable on top of any cover. SRCALPHA means "this image can be transparent".
     badge = pygame.Surface((BADGE_SIZE, BADGE_SIZE), pygame.SRCALPHA)
     pygame.draw.circle(badge, (0, 0, 0, 150), (BADGE_SIZE // 2, BADGE_SIZE // 2),
                        BADGE_SIZE // 2)
@@ -239,58 +419,89 @@ def run():
 
     clock = pygame.time.Clock()
     selected = 0              # position of the selected game among the VISIBLE ones
+    current_tab = 0           # the open tab (0 = "All")
     search_text = ""          # what the user has typed in the search box
     searching = False         # True while the user is typing in the search box
-    favorites_only = False    # True when we show only the favorites
-    tile_rects = {}           # where each tile is, for clicks and touches
-    star_rects = {}           # where each star is, for clicks and touches
+
+    panel_open = False        # True while the side panel "Add to tab" is open
+    panel_game = 0            # the game the panel is about (position in "games")
+    panel_row = 0             # the highlighted row of the panel
+    dialog = None             # the window "New tab" (None when it is closed)
+    toast_text = ""           # the small message at the bottom of the window
+    toast_until = 0           # when the message must disappear
+
+    # Where things are on screen, for clicks and touches. We refill them at every frame.
+    tile_rects = {}
+    star_rects = {}
+    add_rects = {}
+    tab_rects = {}
+    tab_area = pygame.Rect(0, 0, 0, 0)
+    new_tab_rect = None
+    panel_rect = None
+    panel_rects = {}
+    dialog_rects = None
+
     running = True
 
     while running:
         width, height = screen.get_size()
         columns = max(1, (width - GAP) // (TILE_WIDTH + GAP))
 
-        # The games to show right now (depends on the search and the filter).
-        visible = get_visible(games, search_text, favorites_only, favorites)
+        plus_index = 2 + len(custom_tabs)   # the number of the "+" page
+        visible = get_visible(games, search_text,
+                              get_allowed_keys(current_tab, favorites, custom_tabs))
 
         # --- 1) Read what the user did (keys, clicks, controller...) ---
         for event in pygame.event.get():
             # For every event we ask ourselves some questions:
             direction = None        # does the user want to move? ("left", "right", "up", "down")
-            launch = False          # ...launch the selected game?
+            confirm = False         # ...confirm / launch?
+            back = False            # ...go back / cancel?
+            tab_change = 0          # ...change tab? (-1 = previous, 1 = next)
             toggle_fav = False      # ...add/remove the selected game from the favorites?
-            toggle_filter = False   # ...switch between "all games" and "only favorites"?
-            back = False            # ...go back (clear the search, or quit)?
+            open_panel = False      # ...open (or close) the panel "Add to tab"?
+            start_search = False    # ...start typing in the search box?
+            leave_search = False    # ...stop typing in the search box?
+            typed = ""              # a letter typed on the keyboard
+            backspace = False       # the Backspace key
+            click = None            # position of a left click / touch
+            right_click = None      # position of a right click
+
+            # While the search box or the window "New tab" is active,
+            # the letter keys must write text instead of giving commands.
+            typing = searching or dialog is not None
 
             if event.type == pygame.QUIT:
                 running = False
 
             elif event.type == pygame.KEYDOWN:
-                if searching:
-                    # While typing in the search box, the keys write the text.
+                if typing:
                     if event.key == pygame.K_ESCAPE:
                         back = True
-                    elif event.key in (pygame.K_RETURN, pygame.K_DOWN):
-                        searching = False          # stop typing, keep the filter
+                    elif event.key == pygame.K_RETURN:
+                        confirm = True
                     elif event.key == pygame.K_BACKSPACE:
-                        search_text = search_text[:-1]   # delete the last letter
-                        selected = 0
+                        backspace = True
+                    elif event.key == pygame.K_DOWN:
+                        leave_search = True
                     elif event.unicode and event.unicode.isprintable():
                         # event.unicode is the character of the key (empty for
                         # keys like Shift); isprintable() excludes special keys.
-                        search_text += event.unicode
-                        selected = 0
+                        typed = event.unicode
                 else:
                     if event.key == pygame.K_ESCAPE:
                         back = True
                     elif event.key == pygame.K_F11:
                         pygame.display.toggle_fullscreen()
                     elif event.unicode == "/":
-                        searching = True           # start typing in the search box
+                        start_search = True
                     elif event.key == pygame.K_f:
                         toggle_fav = True
+                    elif event.key == pygame.K_a:
+                        open_panel = True
                     elif event.key == pygame.K_TAB:
-                        toggle_filter = True
+                        # Tab = next tab, Shift+Tab = previous tab.
+                        tab_change = -1 if event.mod & pygame.KMOD_SHIFT else 1
                     elif event.key == pygame.K_RIGHT:
                         direction = "right"
                     elif event.key == pygame.K_LEFT:
@@ -300,39 +511,14 @@ def run():
                     elif event.key == pygame.K_UP:
                         direction = "up"
                     elif event.key == pygame.K_RETURN:
-                        launch = True
+                        confirm = True
 
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                # A touch on the screen also arrives here, like a mouse click.
-                clicked = event.pos
-
-                if search_rect.collidepoint(clicked):
-                    searching = True               # click on the search box
-                else:
-                    searching = False              # a click elsewhere stops the typing
-
-                    if all_rect.collidepoint(clicked):
-                        favorites_only = False
-                        selected = 0
-                    elif favorites_rect.collidepoint(clicked):
-                        favorites_only = True
-                        selected = 0
-                    else:
-                        # First the stars (they are on top of the tiles)...
-                        star_clicked = False
-                        for position, rect in star_rects.items():
-                            if rect.collidepoint(clicked):
-                                toggle_favorite(favorites, games[visible[position]])
-                                star_clicked = True
-
-                        # ...then the tiles.
-                        if not star_clicked:
-                            for position, rect in tile_rects.items():
-                                if rect.collidepoint(clicked):
-                                    if position == selected:
-                                        launch_game(games[visible[position]])  # second tap: launch
-                                    else:
-                                        selected = position                    # first tap: select
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                # A touch on the screen also arrives here, like a left click.
+                if event.button == 1:
+                    click = event.pos
+                elif event.button == 3:
+                    right_click = event.pos
 
             # --- Controller events ---
             elif event.type == pygame.JOYDEVICEADDED:
@@ -373,43 +559,212 @@ def run():
 
             elif event.type == pygame.JOYBUTTONDOWN:
                 if event.button == BUTTON_LAUNCH:
-                    launch = True
+                    confirm = True
                 elif event.button == BUTTON_BACK:
                     back = True
-                elif event.button in (BUTTON_TAB_LEFT, BUTTON_TAB_RIGHT):
-                    toggle_filter = True
+                elif event.button == BUTTON_CONTEXT:
+                    open_panel = True
                 elif event.button == BUTTON_FAVORITE:
                     toggle_fav = True
+                elif event.button == BUTTON_TAB_PREVIOUS:
+                    tab_change = -1
+                elif event.button == BUTTON_TAB_NEXT:
+                    tab_change = 1
 
-            # Now we apply what we understood.
-            if toggle_filter:
-                favorites_only = not favorites_only   # "not" flips True <-> False
-                selected = 0
+            # --- Now we apply what we understood. ---
+            # Three situations, in order of priority:
+            #   1) the window "New tab" is open
+            #   2) the side panel is open
+            #   3) normal use
 
-            if back:
-                if searching or search_text:
-                    # First "back": clear the search.
-                    searching = False
-                    search_text = ""
+            # ===== 1) The window "New tab" =====
+            if dialog is not None:
+                if typed:
+                    if dialog["fresh"]:
+                        dialog["text"] = ""        # the first letter replaces the proposed name
+                        dialog["fresh"] = False
+                    if len(dialog["text"]) < MAX_TAB_NAME_LENGTH:
+                        dialog["text"] += typed
+                    dialog["error"] = ""
+
+                if backspace:
+                    if dialog["fresh"]:
+                        dialog["text"] = ""
+                        dialog["fresh"] = False
+                    else:
+                        dialog["text"] = dialog["text"][:-1]
+                    dialog["error"] = ""
+
+                if click is not None and dialog_rects is not None:
+                    if dialog_rects["create"].collidepoint(click):
+                        confirm = True
+                    elif dialog_rects["cancel"].collidepoint(click):
+                        back = True
+
+                if back:
+                    dialog = None                  # cancel
+                elif confirm:
+                    error = name_error(custom_tabs, dialog["text"])
+                    if error:
+                        dialog["error"] = error    # the window stays open and shows the problem
+                    else:
+                        name = dialog["text"].strip()
+                        create_tab(custom_tabs, name)
+                        new_index = len(custom_tabs) - 1    # the new tab is the last one
+
+                        if dialog["game_index"] is not None:
+                            # Created from the panel: the game is added at once.
+                            toggle_game(custom_tabs, new_index,
+                                        game_key(games[dialog["game_index"]]))
+                            panel_row = new_index
+                            toast_text = "Added to " + name
+                        else:
+                            # Created from the "+" page: we open the new tab.
+                            current_tab = new_index + 2
+                            selected = 0
+                            toast_text = "Tab " + name + " created"
+
+                        toast_until = pygame.time.get_ticks() + TOAST_MILLISECONDS
+                        dialog = None
+
+            # ===== 2) The side panel "Add to tab" =====
+            elif panel_open:
+                rows_count = len(custom_tabs) + 1    # the custom tabs + "New tab"
+                if direction == "up":
+                    panel_row = max(0, panel_row - 1)
+                elif direction == "down":
+                    panel_row = min(rows_count - 1, panel_row + 1)
+
+                activate = confirm
+                if click is not None:
+                    if panel_rect is not None and panel_rect.collidepoint(click):
+                        for row, rect in panel_rects.items():
+                            if rect.collidepoint(click):
+                                panel_row = row
+                                activate = True
+                    else:
+                        back = True                  # a click outside closes the panel
+
+                if back or open_panel:
+                    panel_open = False
+                elif activate:
+                    if panel_row < len(custom_tabs):
+                        # Add the game to this tab, or remove it if it is already there.
+                        added = toggle_game(custom_tabs, panel_row,
+                                            game_key(games[panel_game]))
+                        name = custom_tabs[panel_row]["name"]
+                        toast_text = ("Added to " if added else "Removed from ") + name
+                        toast_until = pygame.time.get_ticks() + TOAST_MILLISECONDS
+                    else:
+                        # The last row: create a new tab for this game.
+                        dialog = new_dialog(custom_tabs, panel_game)
+
+            # ===== 3) Normal use =====
+            else:
+                if searching:
+                    if typed:
+                        search_text += typed
+                        selected = 0
+                    if backspace:
+                        search_text = search_text[:-1]
+                        selected = 0
+                    if confirm or leave_search:
+                        searching = False
+                        confirm = False   # this Enter only stops the typing: it must not launch
+
+                if start_search:
+                    searching = True
+
+                if tab_change:
+                    # "%" wraps around: after the last tab we go back to the first.
+                    current_tab = (current_tab + tab_change) % (plus_index + 1)
                     selected = 0
-                else:
-                    running = False                   # nothing to clear: quit
 
-            if visible:  # these actions need at least one game on screen
-                if direction:
-                    selected = move_selection(selected, direction, columns, len(visible))
-                if launch:
-                    launch_game(games[visible[selected]])
-                if toggle_fav:
-                    toggle_favorite(favorites, games[visible[selected]])
+                if back:
+                    if searching or search_text:
+                        searching = False       # first "back": clear the search
+                        search_text = ""
+                        selected = 0
+                    elif current_tab == plus_index:
+                        current_tab = 0         # from the "+" page: go back to "All"
+                        selected = 0
+                    else:
+                        running = False         # nothing to clear: quit
 
-        # After the events the list may have changed: we calculate it again
-        # and we make sure the selection is still inside it.
-        visible = get_visible(games, search_text, favorites_only, favorites)
-        if visible:
-            selected = min(selected, len(visible) - 1)
-        else:
-            selected = 0
+                # Right click on a game: select it and open the panel.
+                if right_click is not None:
+                    for position, rect in tile_rects.items():
+                        if rect.collidepoint(right_click):
+                            selected = position
+                            open_panel = True
+
+                # Left click / touch.
+                if click is not None:
+                    if search_rect.collidepoint(click):
+                        searching = True
+                    else:
+                        searching = False
+                        handled = False
+
+                        # a) the tabs
+                        if tab_area.collidepoint(click):
+                            for number, rect in tab_rects.items():
+                                if rect.collidepoint(click):
+                                    current_tab = number
+                                    selected = 0
+                                    handled = True
+
+                        # b) the big "New Tab" button of the "+" page
+                        if (not handled and new_tab_rect is not None
+                                and new_tab_rect.collidepoint(click)):
+                            dialog = new_dialog(custom_tabs, None)
+                            handled = True
+
+                        # c) the "+" badge, then the star...
+                        if not handled:
+                            for position, rect in add_rects.items():
+                                if rect.collidepoint(click):
+                                    selected = position
+                                    open_panel = True
+                                    handled = True
+                        if not handled:
+                            for position, rect in star_rects.items():
+                                if rect.collidepoint(click):
+                                    toggle_favorite(favorites, games[visible[position]])
+                                    handled = True
+
+                        # d) ...and finally the tiles.
+                        if not handled:
+                            for position, rect in tile_rects.items():
+                                if rect.collidepoint(click):
+                                    if position == selected:
+                                        launch_game(games[visible[position]])  # second tap: launch
+                                    else:
+                                        selected = position                    # first tap: select
+
+                if visible:  # these actions need at least one game on screen
+                    if direction:
+                        selected = move_selection(selected, direction, columns, len(visible))
+                    if confirm:
+                        launch_game(games[visible[selected]])
+                    if toggle_fav:
+                        toggle_favorite(favorites, games[visible[selected]])
+                    if open_panel:
+                        panel_game = visible[selected]
+                        panel_row = 0
+                        panel_open = True
+                elif current_tab == plus_index and confirm and dialog is None:
+                    dialog = new_dialog(custom_tabs, None)   # Enter / A on the "+" page
+
+        # After the events everything may have changed: we calculate it again
+        # and we make sure the numbers are still valid.
+        plus_index = 2 + len(custom_tabs)
+        if current_tab > plus_index:
+            current_tab = 0
+        visible = get_visible(games, search_text,
+                              get_allowed_keys(current_tab, favorites, custom_tabs))
+        selected = min(selected, len(visible) - 1) if visible else 0
+        panel_row = min(panel_row, len(custom_tabs))
 
         # --- 2) Draw the frame ---
         screen.fill(BACKGROUND)
@@ -438,18 +793,8 @@ def run():
         screen.blit(search_label, (search_rect.x + 12,
                                    search_rect.centery - search_label.get_height() // 2))
 
-        # The two buttons "All" and "Favorites": the active one is colored.
-        buttons = ((all_rect, "All", not favorites_only),
-                   (favorites_rect, "Favorites", favorites_only))
-        for rect, button_text, active in buttons:
-            pygame.draw.rect(screen, SELECTED_COLOR if active else TILE_COLOR,
-                             rect, border_radius=10)
-            button_label = hint_font.render(button_text, True, TEXT_COLOR)
-            screen.blit(button_label, (rect.centerx - button_label.get_width() // 2,
-                                       rect.centery - button_label.get_height() // 2))
-
         # Number of games and controller status, on the right.
-        if len(visible) != len(games):
+        if len(visible) != len(games) and current_tab != plus_index:
             count_text = str(len(visible)) + " / " + str(len(games)) + " games"
         else:
             count_text = str(len(games)) + " games"
@@ -463,19 +808,72 @@ def run():
         status = hint_font.render(controller_text, True, HINT_COLOR)
         screen.blit(status, (width - status.get_width() - GAP, 50))
 
+        # The tabs: "All", "Favorites", the custom ones and the "+" button.
+        labels = ["All", "Favorites"] + [tab["name"] for tab in custom_tabs] + ["+"]
+        strip = layout_tab_strip(labels, hint_font)
+
+        # The area available for the tabs: between the search box and the right texts.
+        area_left = search_rect.right + 16
+        area_right = width - GAP - max(count.get_width(), status.get_width()) - 16
+        tab_area = pygame.Rect(area_left, BAR_Y, max(0, area_right - area_left), BAR_HEIGHT)
+
+        # If the tabs are too many to fit, we slide them to the left
+        # so that the open tab is always fully visible.
+        offset = 0
+        if strip[-1].right > tab_area.width:
+            offset = max(0, strip[current_tab].right - tab_area.width)
+
+        tab_rects.clear()
+        screen.set_clip(tab_area)    # everything we draw now is cut at the edges of tab_area
+        for number, relative_rect in enumerate(strip):
+            rect = relative_rect.move(tab_area.x - offset, 0)
+            tab_rects[number] = rect
+            pygame.draw.rect(screen, SELECTED_COLOR if number == current_tab else TILE_COLOR,
+                             rect, border_radius=10)
+            if number == len(strip) - 1:
+                draw_plus(screen, rect.center, 16, TEXT_COLOR)
+            else:
+                tab_label = hint_font.render(labels[number], True, TEXT_COLOR)
+                screen.blit(tab_label, (rect.centerx - tab_label.get_width() // 2,
+                                        rect.centery - tab_label.get_height() // 2))
+        screen.set_clip(None)        # back to drawing on the whole window
+
         tile_rects.clear()
         star_rects.clear()
+        add_rects.clear()
+        new_tab_rect = None
 
-        if not visible:
+        if current_tab == plus_index:
+            # The "+" page: a big "New Tab" button in the middle.
+            new_tab_rect = pygame.Rect(0, 0, 380, 130)
+            new_tab_rect.center = (width // 2, (TOP_BAR + height - BOTTOM_BAR) // 2)
+            pygame.draw.rect(screen, TILE_COLOR, new_tab_rect, border_radius=20)
+            pygame.draw.rect(screen, SELECTED_COLOR, new_tab_rect, width=OUTLINE_WIDTH,
+                             border_radius=20)
+            new_label = title_font.render("New Tab", True, TEXT_COLOR)
+            screen.blit(new_label, (new_tab_rect.centerx - new_label.get_width() // 2,
+                                    new_tab_rect.y + 22))
+            new_hint = small_font.render("Press Enter / A or click to name it", True, HINT_COLOR)
+            screen.blit(new_hint, (new_tab_rect.centerx - new_hint.get_width() // 2,
+                                   new_tab_rect.bottom - 38))
+
+        elif not visible:
             # Nothing to show: we explain why.
             if not games:
-                message_text = "No games found. Is Steam installed?"
-            elif favorites_only and not search_text:
-                message_text = "No favorites yet. Select a game and press F (or Y on the controller)."
+                message_lines = ["No games found. Is Steam installed?"]
+            elif search_text:
+                message_lines = ["No game matches your search."]
+            elif current_tab == 1:
+                message_lines = ["No favorites yet.",
+                                 "Select a game and press F (or Y on the controller)."]
             else:
-                message_text = "No game matches your search."
-            message = name_fonts[0].render(message_text, True, TEXT_COLOR)
-            screen.blit(message, (GAP, TOP_BAR + GAP))
+                message_lines = ["This tab is empty.",
+                                 "Select a game in another tab, then press X "
+                                 "(or right-click) to add it here."]
+            for number, line in enumerate(message_lines):
+                message = name_fonts[0].render(line, True, TEXT_COLOR if number == 0 else HINT_COLOR)
+                screen.blit(message, (GAP, TOP_BAR + GAP + number * 40))
+
         else:
             grid_width = columns * TILE_WIDTH + (columns - 1) * GAP
             left = (width - grid_width) // 2
@@ -525,9 +923,9 @@ def run():
                 # d) The star: always shown for the favorites, and for the
                 # selected game (as an empty star) so it can be touched.
                 is_favorite = game_key(game) in favorites
+                badge_x = x + TILE_WIDTH - BADGE_SIZE - 6
+                badge_y = y + 6
                 if is_favorite or position == selected:
-                    badge_x = x + TILE_WIDTH - BADGE_SIZE - 6
-                    badge_y = y + 6
                     screen.blit(badge, (badge_x, badge_y))
                     draw_star(screen, (badge_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
                               12, is_favorite)
@@ -535,17 +933,48 @@ def run():
                     star_rects[position] = pygame.Rect(badge_x - 4, badge_y - 4,
                                                        BADGE_SIZE + 8, BADGE_SIZE + 8)
 
-                # e) A colored border around the selected tile.
+                # e) For the selected game, a "+" next to the star: it opens the
+                # panel "Add to tab" (useful with the touch screen).
+                if position == selected:
+                    plus_x = badge_x - BADGE_SIZE - 6
+                    screen.blit(badge, (plus_x, badge_y))
+                    draw_plus(screen, (plus_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
+                              14, TEXT_COLOR)
+                    add_rects[position] = pygame.Rect(plus_x - 2, badge_y - 4,
+                                                      BADGE_SIZE + 4, BADGE_SIZE + 8)
+
+                # f) A colored border around the selected tile.
                 if position == selected:
                     pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
                                      width=OUTLINE_WIDTH, border_radius=14)
 
         # Help text at the bottom.
         hint = small_font.render(
-            "Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | Tab/LB/RB: All/Favorites"
-            " | /: search | Esc/B: back | F11: fullscreen",
+            "Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
+            " | LB/RB/Tab: change tab | /: search | Esc/B: back",
             True, HINT_COLOR)
         screen.blit(hint, (GAP, height - hint.get_height() - 10))
+
+        # The side panel and the window "New tab" are drawn on top of everything.
+        if panel_open:
+            panel_rect, panel_rects = draw_panel(screen, fonts, games[panel_game],
+                                                 custom_tabs, panel_row)
+        else:
+            panel_rect, panel_rects = None, {}
+
+        if dialog is not None:
+            dialog_rects = draw_dialog(screen, fonts, dialog)
+        else:
+            dialog_rects = None
+
+        # The small message ("Added to ...") appears for a moment at the bottom.
+        if toast_text and pygame.time.get_ticks() < toast_until:
+            toast = hint_font.render(toast_text, True, TEXT_COLOR)
+            toast_rect = toast.get_rect().inflate(40, 24)
+            toast_rect.midbottom = (width // 2, height - BOTTOM_BAR - 6)
+            pygame.draw.rect(screen, PANEL_COLOR, toast_rect, border_radius=14)
+            pygame.draw.rect(screen, SELECTED_COLOR, toast_rect, width=2, border_radius=14)
+            screen.blit(toast, (toast_rect.x + 20, toast_rect.y + 12))
 
         pygame.display.flip()
         clock.tick(60)
