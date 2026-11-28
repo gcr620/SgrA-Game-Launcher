@@ -23,7 +23,7 @@ def show_menu(games):
     # "while True" repeats forever, until we stop it with "break".
     while True:
         print()
-        print("=== GAMELIBRARY ===")
+        print("=== SgrA ===")
 
         # enumerate() gives us each game together with a counter (starting from 1).
         for number, game in enumerate(games, start=1):
