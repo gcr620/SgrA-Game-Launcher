@@ -46,7 +46,8 @@ NAME_FONT_SIZES = (26, 22, 19, 16, 14)
 STICK_THRESHOLD = 0.6   # how far the stick must be pushed (0 = center, 1 = maximum)
 BUTTON_LAUNCH = 0       # A on an Xbox controller: launch the game
 BUTTON_BACK = 1         # B: go back / quit
-BUTTON_FILTER = 2       # X: show all games / only favorites
+BUTTON_TAB_LEFT = 4     # LB (left shoulder button): change tab
+BUTTON_TAB_RIGHT = 5    # RB (right shoulder button): change tab
 BUTTON_FAVORITE = 3     # Y: add or remove the favorite
 
 
@@ -375,7 +376,7 @@ def run():
                     launch = True
                 elif event.button == BUTTON_BACK:
                     back = True
-                elif event.button == BUTTON_FILTER:
+                elif event.button in (BUTTON_TAB_LEFT, BUTTON_TAB_RIGHT):
                     toggle_filter = True
                 elif event.button == BUTTON_FAVORITE:
                     toggle_fav = True
@@ -541,7 +542,7 @@ def run():
 
         # Help text at the bottom.
         hint = small_font.render(
-            "Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | Tab/X: favorites only"
+            "Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | Tab/LB/RB: All/Favorites"
             " | /: search | Esc/B: back | F11: fullscreen",
             True, HINT_COLOR)
         screen.blit(hint, (GAP, height - hint.get_height() - 10))
