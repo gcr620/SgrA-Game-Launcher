@@ -1,6 +1,6 @@
 # ------------------------------------------------------------
 # gui.py
-# The graphical window of SgrA: a grid of game tiles.
+# The graphical window of GameLibrary: a grid of game covers.
 # Works with keyboard, mouse/touch and game controller.
 # ------------------------------------------------------------
 
@@ -8,15 +8,17 @@ import pygame   # the library that draws the window and reads keyboard/mouse/con
 
 # We reuse the code we already wrote in the other files.
 from steam_scanner import scan_steam_games
+from covers import add_covers
 from main import launch_game
 
 # --- Settings: easy to change if you want a different look ---
 WINDOW_SIZE = (1280, 720)   # starting size of the window (width, height)
-TILE_WIDTH = 280            # size of each game tile
-TILE_HEIGHT = 160
+TILE_WIDTH = 180            # size of each game tile (vertical, like a cover)
+TILE_HEIGHT = 270
 GAP = 24                    # empty space between tiles
 TOP_BAR = 90                # height of the title area at the top
-TILE_PADDING = 16           # space between the tile border and its text
+TILE_PADDING = 12           # space between the tile border and its text
+OUTLINE_WIDTH = 4           # thickness of the border around the selected tile
 
 # Colors are written as (red, green, blue), each number from 0 to 255.
 BACKGROUND = (18, 18, 24)
@@ -67,7 +69,7 @@ def wrap_text(text, font, max_width):
 
 
 def choose_layout(name, fonts, max_width, max_height):
-    """Finds the biggest font for which the whole name fits in the tile.
+    """Finds the biggest font for which the whole name fits in the given space.
     Returns the chosen font and the list of lines to write."""
     for font in fonts:
         lines = wrap_text(name, font, max_width)
@@ -94,23 +96,67 @@ def move_selection(selected, direction, columns, total):
     return max(0, min(new_index, total - 1))
 
 
+def load_cover_image(path):
+    """Loads a cover file and resizes it to fit the tile.
+    Returns two things: the image and its "mode".
+      mode "full": a vertical cover that fills the whole tile
+      mode "top":  a wide image placed at the top of the tile (the name goes below)
+    If there is no usable image, it returns (None, None)."""
+    if path is None:
+        return None, None
+
+    try:
+        # convert() prepares the image so that it is drawn faster.
+        image = pygame.image.load(path).convert()
+    except pygame.error:
+        return None, None  # the file is damaged or not an image
+
+    width, height = image.get_size()
+
+    if height > width:
+        # Vertical image: stretch it to the size of the tile.
+        return pygame.transform.smoothscale(image, (TILE_WIDTH, TILE_HEIGHT)), "full"
+
+    # Wide image: same width as the tile, height in proportion.
+    new_height = int(height * TILE_WIDTH / width)
+    return pygame.transform.smoothscale(image, (TILE_WIDTH, new_height)), "top"
+
+
 def run():
     """Opens the window and keeps it alive until the user closes it."""
     games = sorted(scan_steam_games(), key=lambda game: game["name"].lower())
 
+    # Download the covers we do not have yet. The first time it can take a while
+    # (you can follow the progress in the terminal); the next times it is instant.
+    add_covers(games)
+
     pygame.init()  # starts pygame (and its controller support)
     screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
-    pygame.display.set_caption("SgrA")
+    pygame.display.set_caption("GameLibrary")
 
     title_font = pygame.font.SysFont("segoeui", 44, bold=True)
     hint_font = pygame.font.SysFont("segoeui", 20)
     name_fonts = [pygame.font.SysFont("segoeui", size) for size in NAME_FONT_SIZES]
 
-    # We decide ONCE how each name is written (font and lines).
+    # We prepare ONCE how every tile will be drawn: its image, and the name
+    # (font and lines) if the tile needs it. This keeps the window fast.
     text_width = TILE_WIDTH - 2 * TILE_PADDING
-    text_height = TILE_HEIGHT - 2 * TILE_PADDING
-    layouts = [choose_layout(game["name"], name_fonts, text_width, text_height)
-               for game in games]
+    tiles = []
+    for game in games:
+        image, mode = load_cover_image(game["cover"])
+
+        if mode == "full":
+            # The cover already shows the title: no name to write.
+            area_top = 0
+            layout = None
+        else:
+            # No image: the name uses the whole tile.
+            # Wide image: the name uses the space below the image.
+            area_top = image.get_height() if mode == "top" else 0
+            area_height = TILE_HEIGHT - area_top - 2 * TILE_PADDING
+            layout = choose_layout(game["name"], name_fonts, text_width, area_height)
+
+        tiles.append({"image": image, "area_top": area_top, "layout": layout})
 
     # Controllers: a "dictionary" that links the id of each controller to its
     # object. We must keep these objects, otherwise pygame stops listening to them.
@@ -136,7 +182,6 @@ def run():
 
         # --- 1) Read what the user did (keys, clicks, controller...) ---
         for event in pygame.event.get():
-            # For every event we ask ourselves two things:
             direction = None   # does the user want to move? ("left", "right", "up", "down")
             launch = False     # does the user want to launch the selected game?
 
@@ -170,17 +215,14 @@ def run():
 
             # --- Controller events ---
             elif event.type == pygame.JOYDEVICEADDED:
-                # A controller has just been connected.
                 joystick = pygame.joystick.Joystick(event.device_index)
                 controllers[joystick.get_instance_id()] = joystick
 
             elif event.type == pygame.JOYDEVICEREMOVED:
-                # A controller has just been disconnected.
                 controllers.pop(event.instance_id, None)
 
             elif event.type == pygame.JOYHATMOTION:
-                # The directional pad (D-pad). event.value is a pair (x, y):
-                # x is -1 (left) / 1 (right), y is 1 (up) / -1 (down).
+                # The directional pad (D-pad). event.value is a pair (x, y).
                 hat_x, hat_y = event.value
                 if hat_x == 1:
                     direction = "right"
@@ -200,8 +242,7 @@ def run():
                 else:
                     new_state = 0
 
-                # We move only when the stick GOES from the center to a side,
-                # so one push of the stick = one step.
+                # One push of the stick = one step.
                 if new_state != 0 and new_state != stick_state[event.axis]:
                     if event.axis == 0:
                         direction = "right" if new_state == 1 else "left"
@@ -210,8 +251,6 @@ def run():
                 stick_state[event.axis] = new_state
 
             elif event.type == pygame.JOYBUTTONDOWN:
-                # This line helps us find the number of each button.
-                # We can remove it when everything works.
                 print("Controller button pressed:", event.button)
                 if event.button == BUTTON_LAUNCH:
                     launch = True
@@ -228,7 +267,7 @@ def run():
         # --- 2) Draw the frame ---
         screen.fill(BACKGROUND)
 
-        title = title_font.render("SgrA", True, TEXT_COLOR)
+        title = title_font.render("GAMELIBRARY", True, TEXT_COLOR)
         screen.blit(title, (GAP, 20))
 
         # Number of games and controller status, on the right.
@@ -236,7 +275,6 @@ def run():
         screen.blit(count, (width - count.get_width() - GAP, 20))
 
         if controllers:
-            # list(...)[0] takes the first connected controller.
             controller_text = "Controller: " + list(controllers.values())[0].get_name()
         else:
             controller_text = "No controller detected"
@@ -269,16 +307,31 @@ def run():
                 rect = pygame.Rect(x, y, TILE_WIDTH, TILE_HEIGHT)
                 tile_rects[index] = rect
 
-                color = SELECTED_COLOR if index == selected else TILE_COLOR
-                pygame.draw.rect(screen, color, rect, border_radius=16)
+                tile = tiles[index]
 
-                font, lines = layouts[index]
-                line_height = font.get_linesize()
-                block_height = len(lines) * line_height
-                text_y = y + (TILE_HEIGHT - block_height) // 2
-                for number, line in enumerate(lines):
-                    label = font.render(line, True, TEXT_COLOR)
-                    screen.blit(label, (x + TILE_PADDING, text_y + number * line_height))
+                # a) The background of the tile.
+                pygame.draw.rect(screen, TILE_COLOR, rect, border_radius=10)
+
+                # b) The cover image, if this game has one.
+                if tile["image"] is not None:
+                    screen.blit(tile["image"], (x, y))
+
+                # c) The name, only for the tiles that need it.
+                if tile["layout"] is not None:
+                    font, lines = tile["layout"]
+                    line_height = font.get_linesize()
+                    block_height = len(lines) * line_height
+                    area_height = TILE_HEIGHT - tile["area_top"]
+                    text_y = y + tile["area_top"] + (area_height - block_height) // 2
+                    for number, line in enumerate(lines):
+                        label = font.render(line, True, TEXT_COLOR)
+                        screen.blit(label, (x + TILE_PADDING, text_y + number * line_height))
+
+                # d) A colored border around the selected tile.
+                # rect.inflate(16, 16) makes the border 8 pixels bigger on each side.
+                if index == selected:
+                    pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
+                                     width=OUTLINE_WIDTH, border_radius=14)
 
         hint = hint_font.render(
             "Arrows / D-pad / stick: move   Enter / A: launch   F11: fullscreen   Esc / B: quit",

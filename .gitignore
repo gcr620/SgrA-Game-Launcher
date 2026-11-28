@@ -2,3 +2,5 @@
 __pycache__/
 # games list
 games.json
+#games covers
+covers/
