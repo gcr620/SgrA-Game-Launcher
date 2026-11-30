@@ -87,6 +87,18 @@ def rename_tab(tabs, tab_index, new_name):
     save_tabs(tabs)
 
 
+def move_tab(tabs, tab_index, step):
+    """Moves a tab one place to the left (step = -1) or to the right (step = 1)
+    and saves. Returns the new place of the tab (the same place if the tab is
+    already at the edge and cannot move)."""
+    new_index = tab_index + step
+    if new_index < 0 or new_index >= len(tabs):
+        return tab_index                                      # at the edge: nothing to do
+    tabs[tab_index], tabs[new_index] = tabs[new_index], tabs[tab_index]   # swap the two tabs
+    save_tabs(tabs)
+    return new_index
+
+
 def delete_tab(tabs, tab_index):
     """Removes a tab from the list and saves.
     The games are not deleted: only the tab (the list of games inside it)."""

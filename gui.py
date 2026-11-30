@@ -13,7 +13,7 @@ from steam_scanner import scan_steam_games, find_steam_folder
 from covers import add_covers
 from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
-                  default_tab_name, name_error, toggle_game)
+                  default_tab_name, name_error, toggle_game, move_tab)
 from main import launch_game
 
 # --- Settings: easy to change if you want a different look ---
@@ -34,6 +34,8 @@ BADGE_SIZE = 36             # size of the dark circle behind the star and the "+
 PANEL_WIDTH = 340           # width of the side panel "Add to tab"
 PANEL_ROW_HEIGHT = 52       # height of each row of the panels
 OPTIONS_WIDTH = 30          # extra width of the open custom tab, for the "..." button
+ARROW_WIDTH = 30            # width of each arrow of the open custom tab (edit mode)
+EDIT_BUTTON_WIDTH = 44      # width of the pencil button
 TOAST_MILLISECONDS = 2200   # how long the small messages stay on screen
 
 # Colors are written as (red, green, blue), each number from 0 to 255.
@@ -62,6 +64,7 @@ BUTTON_FAVORITE = 3       # Y: add or remove the favorite
 BUTTON_TAB_PREVIOUS = 4   # LB: previous tab
 BUTTON_TAB_NEXT = 5       # RB: next tab
 BUTTON_START = 7          # Start (the "menu" button): options of the open custom tab
+BUTTON_EDIT = 6           # View (the small button left of the center): edit mode
 
 # How the tabs are numbered:
 #   0 = "All", 1 = "Favorites", 2 and more = the custom tabs,
@@ -211,11 +214,58 @@ def draw_plus(surface, center, size, color):
                      (center[0], center[1] + half), 3)
 
 
-def layout_tab_strip(labels, font, current_tab):
+def draw_pencil(surface, center, size, color):
+    """Draws a small pencil, pointing to the bottom left corner."""
+    k = size / 20                      # everything is drawn for size 20, then scaled
+    cx, cy = center
+
+    def point(dx, dy):
+        return (cx + dx * k, cy + dy * k)
+
+    # The body of the pencil: a thin rectangle along the diagonal.
+    body = [point(10.1, -5.9), point(5.9, -10.1), point(-5.1, 0.9), point(-0.9, 5.1)]
+    # The tip: a small triangle at the end of the body.
+    tip = [point(-0.9, 5.1), point(-5.1, 0.9), point(-8, 8)]
+    pygame.draw.polygon(surface, color, body)
+    pygame.draw.polygon(surface, color, tip)
+    # A thin line near the top, to separate the "eraser" from the body.
+    pygame.draw.line(surface, (40, 42, 58), point(4.6, -3.6), point(8.4, -7.4), max(1, int(k * 2)))
+
+
+def draw_check(surface, center, size, color):
+    """Draws a check mark (the "done" symbol)."""
+    half = size / 2
+    pygame.draw.lines(surface, color, False,
+                      [(center[0] - half * 0.8, center[1]),
+                       (center[0] - half * 0.2, center[1] + half * 0.6),
+                       (center[0] + half * 0.8, center[1] - half * 0.6)], 3)
+
+
+def draw_arrow(surface, center, size, direction, color):
+    """Draws a small triangle that points to the left or to the right."""
+    half = size / 2
+    if direction == "left":
+        points = [(center[0] + half * 0.6, center[1] - half), (center[0] + half * 0.6, center[1] + half),
+                  (center[0] - half * 0.8, center[1])]
+    else:
+        points = [(center[0] - half * 0.6, center[1] - half), (center[0] - half * 0.6, center[1] + half),
+                  (center[0] + half * 0.8, center[1])]
+    pygame.draw.polygon(surface, color, points)
+
+
+def dim_area(screen, rect):
+    """Darkens only a part of the window (used to dim the games in edit mode)."""
+    shade = pygame.Surface(rect.size, pygame.SRCALPHA)
+    shade.fill((0, 0, 0, 130))   # black, semi-transparent
+    screen.blit(shade, rect.topleft)
+
+
+def layout_tab_strip(labels, font, current_tab, edit_mode):
     """Calculates the position of each tab button, one after the other.
     The positions start from x = 0: we move them to the right place later.
     The last label is the "+" button, which is a bit smaller.
-    The open custom tab is a bit wider, to make room for the "..." button."""
+    The open custom tab is a bit wider: on the right for the "..." button or,
+    in edit mode, on both sides for the two arrows."""
     rects = []
     x = 0
     for number, label in enumerate(labels):
@@ -223,9 +273,9 @@ def layout_tab_strip(labels, font, current_tab):
             width = 44                                   # the "+" button
         else:
             width = max(70, font.size(label)[0] + 32)    # name + some space around it
-            # The open custom tab gets extra space for the "..." button.
+            # The open custom tab gets extra space.
             if number == current_tab and number >= 2:
-                width += OPTIONS_WIDTH
+                width += 2 * ARROW_WIDTH if edit_mode else OPTIONS_WIDTH
         rects.append(pygame.Rect(x, BAR_Y, width, BAR_HEIGHT))
         x += width + 8
     return rects
@@ -545,6 +595,7 @@ def run():
     searching = False         # True while the user is typing in the search box
     search_cursor = 0         # where the cursor is inside the search text
     repeat_on = False         # True while a key held down repeats (only in text fields)
+    edit_mode = False         # True while the user is editing the tabs (reordering them)
 
     panel_open = False        # True while the side panel "Add to tab" is open
     panel_game = 0            # the game the panel is about (position in "games")
@@ -561,6 +612,8 @@ def run():
     tab_rects = {}
     tab_area = pygame.Rect(0, 0, 0, 0)
     options_rect = None
+    edit_rect = pygame.Rect(0, 0, 0, 0)
+    arrow_rects = {}
     new_tab_rect = None
     panel_rect = None
     panel_rects = {}
@@ -588,6 +641,7 @@ def run():
             toggle_fav = False      # ...add/remove the selected game from the favorites?
             open_panel = False      # ...open (or close) the panel "Add to tab"?
             edit_tab = False        # ...open (or close) the options of the open custom tab?
+            edit_toggle = False     # ...turn the edit mode on or off?
             rename_key = False      # ...rename the open custom tab (F2)?
             delete_key = False      # ...delete the open custom tab (Delete key)?
             start_search = False    # ...start typing in the search box?
@@ -641,6 +695,8 @@ def run():
                         delete_key = True
                     elif event.unicode == "/":
                         start_search = True
+                    elif event.key == pygame.K_e:
+                        edit_toggle = True
                     elif event.key == pygame.K_f:
                         toggle_fav = True
                     elif event.key == pygame.K_a:
@@ -718,6 +774,8 @@ def run():
                     tab_change = 1
                 elif event.button == BUTTON_START:
                     edit_tab = True
+                elif event.button == BUTTON_EDIT:
+                    edit_toggle = True
 
             # --- Now we apply what we understood. ---
             # Four situations, in order of priority:
@@ -879,6 +937,11 @@ def run():
                 # The custom tab that is open now (None if the open tab is not a custom one).
                 open_custom = current_tab - 2 if 2 <= current_tab < plus_index else None
 
+                # The pencil (or E, or the View button) turns the edit mode on and off.
+                if edit_toggle:
+                    edit_mode = not edit_mode
+                    searching = False
+
                 if searching:
                     if typed or backspace or delete_forward or text_move:
                         search_text, search_cursor = edit_text(
@@ -890,7 +953,7 @@ def run():
                         searching = False
                         confirm = False   # this Enter only stops the typing: it must not launch
 
-                if start_search:
+                if start_search and not edit_mode:
                     searching = True
                     search_cursor = len(search_text)   # the cursor goes at the end
 
@@ -900,7 +963,9 @@ def run():
                     selected = 0
 
                 if back:
-                    if searching or search_text:
+                    if edit_mode:
+                        edit_mode = False       # first "back": leave the edit mode
+                    elif searching or search_text:
                         searching = False       # first "back": clear the search
                         search_text = ""
                         search_cursor = 0
@@ -920,13 +985,23 @@ def run():
                     elif delete_key:
                         dialog = delete_dialog(custom_tabs, open_custom)
 
+                # In edit mode the left and right arrows move the open custom tab,
+                # and Enter / A means "done".
+                if edit_mode:
+                    if direction in ("left", "right") and open_custom is not None:
+                        step = -1 if direction == "left" else 1
+                        current_tab = move_tab(custom_tabs, open_custom, step) + 2
+                    if confirm:
+                        edit_mode = False
+                        confirm = False   # this Enter only ends the edit mode: it must not launch
+
                 # Right click: on a custom tab it opens the menu, on a game it opens the panel.
                 if right_click is not None:
                     if tab_area.collidepoint(right_click):
                         for number, rect in tab_rects.items():
                             if 2 <= number < plus_index and rect.collidepoint(right_click):
                                 tab_menu = {"tab_index": number - 2, "row": 0}
-                    else:
+                    elif not edit_mode:   # in edit mode the games cannot be used
                         for position, rect in tile_rects.items():
                             if rect.collidepoint(right_click):
                                 selected = position
@@ -935,11 +1010,25 @@ def run():
                 # Left click / touch.
                 if click is not None:
                     if search_rect.collidepoint(click):
+                        edit_mode = False    # clicking the search box ends the edit mode
                         searching = True
                         search_cursor = len(search_text)
                     else:
                         searching = False
                         handled = False
+
+                        # 0) the pencil button (edit mode on / off)
+                        if edit_rect.collidepoint(click):
+                            edit_mode = not edit_mode
+                            handled = True
+
+                        # 0b) in edit mode, the two arrows of the open custom tab
+                        if not handled and edit_mode:
+                            for arrow_name, rect in arrow_rects.items():
+                                if rect.collidepoint(click):
+                                    step = -1 if arrow_name == "left" else 1
+                                    current_tab = move_tab(custom_tabs, current_tab - 2, step) + 2
+                                    handled = True
 
                         # a) the tabs (and the "..." button of the open custom tab)
                         if tab_area.collidepoint(click):
@@ -960,20 +1049,20 @@ def run():
                             handled = True
 
                         # c) the "+" badge, then the star...
-                        if not handled:
+                        if not handled and not edit_mode:
                             for position, rect in add_rects.items():
                                 if rect.collidepoint(click):
                                     selected = position
                                     open_panel = True
                                     handled = True
-                        if not handled:
+                        if not handled and not edit_mode:
                             for position, rect in star_rects.items():
                                 if rect.collidepoint(click):
                                     toggle_favorite(favorites, games[visible[position]])
                                     handled = True
 
                         # d) ...and finally the tiles.
-                        if not handled:
+                        if not handled and not edit_mode:
                             for position, rect in tile_rects.items():
                                 if rect.collidepoint(click):
                                     if position == selected:
@@ -981,7 +1070,7 @@ def run():
                                     else:
                                         selected = position                    # first tap: select
 
-                if visible:  # these actions need at least one game on screen
+                if visible and not edit_mode:  # these actions need a game on screen (and no edit mode)
                     if direction:
                         selected = move_selection(selected, direction, columns, len(visible))
                     if confirm:
@@ -1065,12 +1154,15 @@ def run():
 
         # The tabs: "All", "Favorites", the custom ones and the "+" button.
         labels = ["All", "Favorites"] + [tab["name"] for tab in custom_tabs] + ["+"]
-        strip = layout_tab_strip(labels, hint_font, current_tab)
+        strip = layout_tab_strip(labels, hint_font, current_tab, edit_mode)
 
         # The area available for the tabs: between the search box and the right texts.
         area_left = search_rect.right + 16
         area_right = width - GAP - max(count.get_width(), status.get_width()) - 16
-        tab_area = pygame.Rect(area_left, BAR_Y, max(0, area_right - area_left), BAR_HEIGHT)
+        # The pencil button is fixed at the right end of the tabs (it does not slide).
+        edit_rect = pygame.Rect(max(area_left, area_right - EDIT_BUTTON_WIDTH), BAR_Y,
+                                EDIT_BUTTON_WIDTH, BAR_HEIGHT)
+        tab_area = pygame.Rect(area_left, BAR_Y, max(0, edit_rect.x - 8 - area_left), BAR_HEIGHT)
 
         # If the tabs are too many to fit, we slide them to the left
         # so that the open tab is always fully visible.
@@ -1079,6 +1171,7 @@ def run():
             offset = max(0, strip[current_tab].right - tab_area.width)
 
         tab_rects.clear()
+        arrow_rects.clear()
         options_rect = None
         screen.set_clip(tab_area)    # everything we draw now is cut at the edges of tab_area
         for number, relative_rect in enumerate(strip):
@@ -1090,13 +1183,38 @@ def run():
             if number == len(strip) - 1:
                 draw_plus(screen, rect.center, 16, TEXT_COLOR)   # the "+" button
             else:
-                # The open custom tab keeps the right part of the button for the "...".
-                has_options = number == current_tab and number >= 2
-                label_width = rect.width - (OPTIONS_WIDTH if has_options else 0)
+                # The open custom tab has extra space: on the right for the "..." button
+                # or, in edit mode, one arrow on each side.
+                is_open_custom = number == current_tab and number >= 2
+                left_margin = ARROW_WIDTH if (is_open_custom and edit_mode) else 0
+                if is_open_custom:
+                    right_margin = ARROW_WIDTH if edit_mode else OPTIONS_WIDTH
+                else:
+                    right_margin = 0
+                label_width = rect.width - left_margin - right_margin
                 tab_label = hint_font.render(labels[number], True, TEXT_COLOR)
-                screen.blit(tab_label, (rect.x + label_width // 2 - tab_label.get_width() // 2,
+                screen.blit(tab_label, (rect.x + left_margin + label_width // 2
+                                        - tab_label.get_width() // 2,
                                         rect.centery - tab_label.get_height() // 2))
-                if has_options:
+
+                if is_open_custom and edit_mode:
+                    # An arrow on each side: grey (and not clickable) when the tab
+                    # cannot move in that direction.
+                    index = number - 2
+                    can_left = index > 0
+                    can_right = index < len(custom_tabs) - 1
+                    left_rect = pygame.Rect(rect.x, rect.y, ARROW_WIDTH, rect.height)
+                    right_rect = pygame.Rect(rect.right - ARROW_WIDTH, rect.y,
+                                             ARROW_WIDTH, rect.height)
+                    draw_arrow(screen, left_rect.center, 14, "left",
+                               TEXT_COLOR if can_left else HINT_COLOR)
+                    draw_arrow(screen, right_rect.center, 14, "right",
+                               TEXT_COLOR if can_right else HINT_COLOR)
+                    if can_left:
+                        arrow_rects["left"] = left_rect
+                    if can_right:
+                        arrow_rects["right"] = right_rect
+                elif is_open_custom:
                     # Three dots, one above the other: the "options" button.
                     dots_x = rect.right - OPTIONS_WIDTH // 2 - 2
                     for dot_y in (-7, 0, 7):
@@ -1104,6 +1222,29 @@ def run():
                     options_rect = pygame.Rect(rect.right - OPTIONS_WIDTH - 4, rect.y,
                                                OPTIONS_WIDTH + 4, rect.height)
         screen.set_clip(None)        # back to drawing on the whole window
+
+        # The pencil button: it turns the edit mode on. In edit mode it becomes a
+        # check mark ("done") and a colored bar explains what to do.
+        pygame.draw.rect(screen, SELECTED_COLOR if edit_mode else TILE_COLOR,
+                         edit_rect, border_radius=10)
+        if edit_mode:
+            draw_check(screen, edit_rect.center, 18, TEXT_COLOR)
+        else:
+            draw_pencil(screen, edit_rect.center, 20, TEXT_COLOR)
+
+        if edit_mode:
+            banner = pygame.Rect(GAP, BAR_Y + BAR_HEIGHT + 10, width - 2 * GAP, 28)
+            pygame.draw.rect(screen, (36, 48, 90), banner, border_radius=8)
+            pygame.draw.rect(screen, SELECTED_COLOR, banner, width=1, border_radius=8)
+            if 2 <= current_tab < plus_index:
+                banner_text = ("Edit mode: Left / Right moves the open tab  |  "
+                               "LB / RB chooses another tab  |  Enter / A / B: done")
+            else:
+                banner_text = ("Edit mode: this tab cannot be moved  |  "
+                               "LB / RB chooses another tab  |  Enter / A / B: done")
+            banner_label = small_font.render(banner_text, True, TEXT_COLOR)
+            screen.blit(banner_label, (banner.x + 14,
+                                       banner.centery - banner_label.get_height() // 2))
 
         tile_rects.clear()
         star_rects.clear()
@@ -1215,11 +1356,19 @@ def run():
                     pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
                                      width=OUTLINE_WIDTH, border_radius=14)
 
+        # In edit mode the games are dimmed: they cannot be used until the edit mode ends.
+        if edit_mode:
+            dim_area(screen, pygame.Rect(0, TOP_BAR - 10, width,
+                                         height - TOP_BAR + 10 - BOTTOM_BAR))
+
         # Help text at the bottom (a custom tab has a few extra commands).
-        hint_text = ("Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
-                     " | LB/RB/Tab: change tab | /: search | Esc/B: back")
+        hint_text = ("Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
+                     " | LB/RB/Tab: change tab | E/View: edit tabs | /: search | Esc/B: back")
         if 2 <= current_tab < plus_index:
             hint_text = hint_text.replace("/: search", "Start/F2/Del: edit tab")
+        if edit_mode:
+            hint_text = ("Edit mode | Left/Right: move tab | LB/RB: choose tab"
+                         " | Enter/A/B/Esc: done | Start/F2/Del: tab options")
         hint = small_font.render(hint_text, True, HINT_COLOR)
         screen.blit(hint, (GAP, height - hint.get_height() - 10))
 
