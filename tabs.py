@@ -47,9 +47,10 @@ def save_tabs(tabs, file_path=TABS_FILE_PATH):
         json.dump(tabs, f, indent=2, ensure_ascii=False)
 
 
-def name_error(tabs, name):
+def name_error(tabs, name, ignore_index=None):
     """Checks a name. Returns a message that explains the problem,
-    or None (nothing) if the name is fine."""
+    or None (nothing) if the name is fine.
+    ignore_index is the tab we are renaming: it can keep its own name."""
     name = name.strip()  # strip() removes the spaces at the beginning and at the end
 
     if not name:
@@ -58,7 +59,9 @@ def name_error(tabs, name):
         return "The name is too long."
     if name.lower() in RESERVED_NAMES:
         return "This name is already used."
-    for tab in tabs:
+    for number, tab in enumerate(tabs):
+        if number == ignore_index:
+            continue  # this is the tab we are renaming: we do not compare it with itself
         if tab["name"].lower() == name.lower():
             return "A tab with this name already exists."
     return None
@@ -75,6 +78,19 @@ def default_tab_name(tabs):
 def create_tab(tabs, name):
     """Adds a new empty tab to the list and saves."""
     tabs.append({"name": name.strip(), "games": []})
+    save_tabs(tabs)
+
+
+def rename_tab(tabs, tab_index, new_name):
+    """Gives a new name to a tab and saves."""
+    tabs[tab_index]["name"] = new_name.strip()
+    save_tabs(tabs)
+
+
+def delete_tab(tabs, tab_index):
+    """Removes a tab from the list and saves.
+    The games are not deleted: only the tab (the list of games inside it)."""
+    del tabs[tab_index]
     save_tabs(tabs)
 
 

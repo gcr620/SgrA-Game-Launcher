@@ -2,7 +2,7 @@
 # gui.py
 # The graphical window of SgrA: a grid of game covers.
 # Works with keyboard, mouse/touch and game controller.
-# It has a search box, favorites and custom tabs.
+# It has a search box, favorites and custom tabs (that can be renamed and deleted).
 # ------------------------------------------------------------
 
 import math     # used to draw the favorite star
@@ -12,8 +12,8 @@ import pygame   # the library that draws the window and reads keyboard/mouse/con
 from steam_scanner import scan_steam_games, find_steam_folder
 from covers import add_covers
 from favorites import game_key, load_favorites, toggle_favorite
-from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, default_tab_name,
-                  name_error, toggle_game)
+from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
+                  default_tab_name, name_error, toggle_game)
 from main import launch_game
 
 # --- Settings: easy to change if you want a different look ---
@@ -29,9 +29,11 @@ OUTLINE_WIDTH = 4           # thickness of the border around the selected tile
 BAR_Y = 30                  # vertical position of the search box and the tabs
 BAR_HEIGHT = 40             # their height
 SEARCH_WIDTH = 300          # width of the search box
+SEARCH_MAX_LENGTH = 24      # maximum number of letters in the search box
 BADGE_SIZE = 36             # size of the dark circle behind the star and the "+"
 PANEL_WIDTH = 340           # width of the side panel "Add to tab"
-PANEL_ROW_HEIGHT = 52       # height of each row of the side panel
+PANEL_ROW_HEIGHT = 52       # height of each row of the panels
+OPTIONS_WIDTH = 30          # extra width of the open custom tab, for the "..." button
 TOAST_MILLISECONDS = 2200   # how long the small messages stay on screen
 
 # Colors are written as (red, green, blue), each number from 0 to 255.
@@ -46,6 +48,7 @@ BOX_BORDER = (60, 62, 80)
 STAR_COLOR = (255, 200, 40)
 CHECK_COLOR = (110, 220, 140)
 ERROR_COLOR = (240, 110, 110)
+DANGER_COLOR = (190, 70, 70)
 
 # The sizes we can use for the game names, from the biggest to the smallest.
 NAME_FONT_SIZES = (26, 22, 19, 16, 14)
@@ -58,6 +61,7 @@ BUTTON_CONTEXT = 2        # X: open the panel "Add to tab"
 BUTTON_FAVORITE = 3       # Y: add or remove the favorite
 BUTTON_TAB_PREVIOUS = 4   # LB: previous tab
 BUTTON_TAB_NEXT = 5       # RB: next tab
+BUTTON_START = 7          # Start (the "menu" button): options of the open custom tab
 
 # How the tabs are numbered:
 #   0 = "All", 1 = "Favorites", 2 and more = the custom tabs,
@@ -207,10 +211,11 @@ def draw_plus(surface, center, size, color):
                      (center[0], center[1] + half), 3)
 
 
-def layout_tab_strip(labels, font):
+def layout_tab_strip(labels, font, current_tab):
     """Calculates the position of each tab button, one after the other.
     The positions start from x = 0: we move them to the right place later.
-    The last label is the "+" button, which is a bit smaller."""
+    The last label is the "+" button, which is a bit smaller.
+    The open custom tab is a bit wider, to make room for the "..." button."""
     rects = []
     x = 0
     for number, label in enumerate(labels):
@@ -218,19 +223,73 @@ def layout_tab_strip(labels, font):
             width = 44                                   # the "+" button
         else:
             width = max(70, font.size(label)[0] + 32)    # name + some space around it
+            # The open custom tab gets extra space for the "..." button.
+            if number == current_tab and number >= 2:
+                width += OPTIONS_WIDTH
         rects.append(pygame.Rect(x, BAR_Y, width, BAR_HEIGHT))
         x += width + 8
     return rects
 
 
+def edit_text(text, cursor, typed, backspace, delete_forward, move, max_length):
+    """Applies ONE editing action to a text and returns the new text and the new cursor.
+    "cursor" is the place where the next letter will be written:
+    0 = before the first letter, len(text) = after the last one."""
+    if move == "left":
+        cursor = max(0, cursor - 1)
+    elif move == "right":
+        cursor = min(len(text), cursor + 1)
+    elif move == "home":
+        cursor = 0                                       # the beginning of the text
+    elif move == "end":
+        cursor = len(text)                               # the end of the text
+    elif backspace and cursor > 0:
+        text = text[:cursor - 1] + text[cursor:]         # delete the letter BEFORE the cursor
+        cursor -= 1
+    elif delete_forward and cursor < len(text):
+        text = text[:cursor] + text[cursor + 1:]         # delete the letter AFTER the cursor
+    elif typed and len(text) < max_length:
+        text = text[:cursor] + typed + text[cursor:]     # write the letter AT the cursor
+        cursor += 1
+    return text, cursor
+
+
 def new_dialog(custom_tabs, game_index):
-    """Creates the information needed by the window that asks the name of a new tab.
+    """Information for the window that asks the name of a NEW tab.
     game_index is the game to add to the new tab (or None)."""
+    proposed = default_tab_name(custom_tabs)
     return {
-        "text": default_tab_name(custom_tabs),  # the proposed name
-        "error": "",                            # the message shown if the name is wrong
-        "fresh": True,                          # True until the user types something
+        "kind": "new",
+        "text": proposed,              # the proposed name
+        "cursor": len(proposed),       # the cursor starts at the end of the text
+        "error": "",                   # the message shown if the name is wrong
+        "fresh": True,                 # True until the user types: then the proposed name is replaced
         "game_index": game_index,
+        "tab_index": None,
+    }
+
+
+def rename_dialog(custom_tabs, tab_index):
+    """Information for the window that asks the NEW NAME of an existing tab."""
+    name = custom_tabs[tab_index]["name"]
+    return {
+        "kind": "rename",
+        "text": name,                # the current name: the user edits it
+        "cursor": len(name),         # the cursor starts at the end of the name
+        "error": "",
+        "fresh": False,              # the name is NOT replaced: small corrections are possible
+        "game_index": None,
+        "tab_index": tab_index,
+    }
+
+
+def delete_dialog(custom_tabs, tab_index):
+    """Information for the window that asks to confirm the deletion of a tab."""
+    return {
+        "kind": "delete",
+        "tab_index": tab_index,
+        "tab_name": custom_tabs[tab_index]["name"],
+        "focus": 1,   # which button is selected: 0 = "Delete", 1 = "Cancel" (the safe one)
     }
 
 
@@ -307,49 +366,111 @@ def draw_panel(screen, fonts, game, custom_tabs, selected_row):
     return panel_rect, row_rects
 
 
-def draw_dialog(screen, fonts, dialog):
-    """Draws the window where the user types the name of a new tab.
-    Returns the rectangles of the two buttons (for clicks)."""
+def draw_tab_menu(screen, fonts, tab_name, selected_row):
+    """Draws the small menu with the options of a custom tab: Rename and Delete.
+    Returns the rectangle of the menu and the rectangle of each row (for clicks)."""
     width, height = screen.get_size()
     dim_screen(screen)
 
-    box = pygame.Rect(0, 0, 520, 280)
+    box = pygame.Rect(0, 0, 380, 250)
     box.center = (width // 2, height // 2)
     pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=16)
     pygame.draw.rect(screen, BOX_BORDER, box, width=2, border_radius=16)
 
-    title = fonts["names"][0].render("New tab", True, TEXT_COLOR)
+    title = fonts["names"][0].render(tab_name, True, TEXT_COLOR)
     screen.blit(title, (box.x + 28, box.y + 22))
-    label = fonts["small"].render("Name your tab:", True, HINT_COLOR)
-    screen.blit(label, (box.x + 28, box.y + 68))
+    subtitle = fonts["small"].render("Tab options", True, HINT_COLOR)
+    screen.blit(subtitle, (box.x + 28, box.y + 62))
 
-    # The field where the name appears.
-    field = pygame.Rect(box.x + 28, box.y + 96, box.width - 56, 46)
-    pygame.draw.rect(screen, BOX_COLOR, field, border_radius=10)
-    pygame.draw.rect(screen, SELECTED_COLOR, field, width=2, border_radius=10)
+    row_rects = {}
+    for row, text in enumerate(("Rename", "Delete")):
+        rect = pygame.Rect(box.x + 20, box.y + 96 + row * PANEL_ROW_HEIGHT,
+                           box.width - 40, PANEL_ROW_HEIGHT - 6)
+        row_rects[row] = rect
+        color = SELECTED_COLOR if row == selected_row else TILE_COLOR
+        pygame.draw.rect(screen, color, rect, border_radius=10)
+        label = fonts["text"].render(text, True, TEXT_COLOR)
+        screen.blit(label, (rect.x + 18, rect.centery - label.get_height() // 2))
 
-    shown = dialog["text"]
-    if (pygame.time.get_ticks() // 500) % 2 == 0:
-        shown += "|"   # the blinking cursor
-    text = fonts["text"].render(shown, True, TEXT_COLOR)
-    screen.blit(text, (field.x + 14, field.centery - text.get_height() // 2))
+    help_text = fonts["small"].render("Enter / A: choose   B / Esc: close", True, HINT_COLOR)
+    screen.blit(help_text, (box.x + 28, box.bottom - 34))
 
-    # The error message, if there is one.
-    if dialog["error"]:
-        error = fonts["small"].render(dialog["error"], True, ERROR_COLOR)
-        screen.blit(error, (box.x + 28, box.y + 152))
+    return box, row_rects
 
-    # The two buttons.
-    create_rect = pygame.Rect(box.x + 28, box.bottom - 66, 220, 44)
+
+def draw_dialog(screen, fonts, dialog):
+    """Draws the window of a dialog: "New tab", "Rename tab" or "Delete tab?".
+    Returns the rectangles of the two buttons (for clicks)."""
+    width, height = screen.get_size()
+    dim_screen(screen)
+
+    kind = dialog["kind"]
+    box = pygame.Rect(0, 0, 520, 250 if kind == "delete" else 280)
+    box.center = (width // 2, height // 2)
+    pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=16)
+    pygame.draw.rect(screen, BOX_BORDER, box, width=2, border_radius=16)
+
+    # The two buttons are at the bottom of the window.
+    main_rect = pygame.Rect(box.x + 28, box.bottom - 66, 220, 44)
     cancel_rect = pygame.Rect(box.right - 28 - 220, box.bottom - 66, 220, 44)
-    for rect, button_text, color in ((create_rect, "Create (Enter / A)", SELECTED_COLOR),
-                                     (cancel_rect, "Cancel (Esc / B)", TILE_COLOR)):
+
+    if kind == "delete":
+        title = fonts["names"][0].render("Delete tab?", True, TEXT_COLOR)
+        screen.blit(title, (box.x + 28, box.y + 22))
+        line_1 = fonts["text"].render('Delete the tab "' + dialog["tab_name"] + '"?',
+                                      True, TEXT_COLOR)
+        screen.blit(line_1, (box.x + 28, box.y + 72))
+        line_2 = fonts["small"].render("Your games are not deleted: only the tab.",
+                                       True, HINT_COLOR)
+        screen.blit(line_2, (box.x + 28, box.y + 108))
+        line_3 = fonts["small"].render("Left / Right: choose   Enter / A: confirm",
+                                       True, HINT_COLOR)
+        screen.blit(line_3, (box.x + 28, box.y + 132))
+
+        buttons = ((main_rect, "Delete", DANGER_COLOR, 0),
+                   (cancel_rect, "Cancel", TILE_COLOR, 1))
+    else:
+        title_text = "New tab" if kind == "new" else "Rename tab"
+        title = fonts["names"][0].render(title_text, True, TEXT_COLOR)
+        screen.blit(title, (box.x + 28, box.y + 22))
+        label = fonts["small"].render("Name your tab:", True, HINT_COLOR)
+        screen.blit(label, (box.x + 28, box.y + 68))
+
+        # The field where the name appears.
+        field = pygame.Rect(box.x + 28, box.y + 96, box.width - 56, 46)
+        pygame.draw.rect(screen, BOX_COLOR, field, border_radius=10)
+        pygame.draw.rect(screen, SELECTED_COLOR, field, width=2, border_radius=10)
+
+        text_x = field.x + 14
+        text = fonts["text"].render(dialog["text"], True, TEXT_COLOR)
+        screen.blit(text, (text_x, field.centery - text.get_height() // 2))
+
+        # The blinking cursor (every half a second = 500 milliseconds), placed after
+        # the letters that come before it.
+        if (pygame.time.get_ticks() // 500) % 2 == 0:
+            caret_x = text_x + fonts["text"].size(dialog["text"][:dialog["cursor"]])[0]
+            pygame.draw.line(screen, TEXT_COLOR, (caret_x, field.y + 10),
+                             (caret_x, field.bottom - 10), 2)
+
+        # The error message, if there is one.
+        if dialog["error"]:
+            error = fonts["small"].render(dialog["error"], True, ERROR_COLOR)
+            screen.blit(error, (box.x + 28, box.y + 152))
+
+        main_text = "Create (Enter / A)" if kind == "new" else "Save (Enter / A)"
+        buttons = ((main_rect, main_text, SELECTED_COLOR, -1),
+                   (cancel_rect, "Cancel (Esc / B)", TILE_COLOR, -1))
+
+    for rect, button_text, color, focus_number in buttons:
         pygame.draw.rect(screen, color, rect, border_radius=10)
         button_label = fonts["text"].render(button_text, True, TEXT_COLOR)
         screen.blit(button_label, (rect.centerx - button_label.get_width() // 2,
                                    rect.centery - button_label.get_height() // 2))
+        # In the "delete" window, the selected button gets a white border.
+        if kind == "delete" and dialog["focus"] == focus_number:
+            pygame.draw.rect(screen, TEXT_COLOR, rect.inflate(8, 8), width=3, border_radius=12)
 
-    return {"create": create_rect, "cancel": cancel_rect}
+    return {"main": main_rect, "cancel": cancel_rect}
 
 
 def run():
@@ -371,7 +492,7 @@ def run():
     hint_font = pygame.font.SysFont("segoeui", 20)
     small_font = pygame.font.SysFont("segoeui", 18)
     name_fonts = [pygame.font.SysFont("segoeui", size) for size in NAME_FONT_SIZES]
-    # The fonts used by the panel and the window, kept together in a "dictionary".
+    # The fonts used by the panels and the windows, kept together in a "dictionary".
     fonts = {"text": hint_font, "small": small_font, "names": name_fonts}
 
     # We prepare ONCE how every tile will be drawn: its image, and the name
@@ -422,11 +543,14 @@ def run():
     current_tab = 0           # the open tab (0 = "All")
     search_text = ""          # what the user has typed in the search box
     searching = False         # True while the user is typing in the search box
+    search_cursor = 0         # where the cursor is inside the search text
+    repeat_on = False         # True while a key held down repeats (only in text fields)
 
     panel_open = False        # True while the side panel "Add to tab" is open
     panel_game = 0            # the game the panel is about (position in "games")
     panel_row = 0             # the highlighted row of the panel
-    dialog = None             # the window "New tab" (None when it is closed)
+    tab_menu = None           # the menu "Rename / Delete" (None when it is closed)
+    dialog = None             # the window "New tab" / "Rename tab" / "Delete tab?"
     toast_text = ""           # the small message at the bottom of the window
     toast_until = 0           # when the message must disappear
 
@@ -436,9 +560,12 @@ def run():
     add_rects = {}
     tab_rects = {}
     tab_area = pygame.Rect(0, 0, 0, 0)
+    options_rect = None
     new_tab_rect = None
     panel_rect = None
     panel_rects = {}
+    tab_menu_rect = None
+    tab_menu_rects = {}
     dialog_rects = None
 
     running = True
@@ -460,16 +587,21 @@ def run():
             tab_change = 0          # ...change tab? (-1 = previous, 1 = next)
             toggle_fav = False      # ...add/remove the selected game from the favorites?
             open_panel = False      # ...open (or close) the panel "Add to tab"?
+            edit_tab = False        # ...open (or close) the options of the open custom tab?
+            rename_key = False      # ...rename the open custom tab (F2)?
+            delete_key = False      # ...delete the open custom tab (Delete key)?
             start_search = False    # ...start typing in the search box?
             leave_search = False    # ...stop typing in the search box?
             typed = ""              # a letter typed on the keyboard
             backspace = False       # the Backspace key
+            delete_forward = False  # the Delete key inside a text field
+            text_move = ""          # moving the cursor: "left", "right", "home" or "end"
             click = None            # position of a left click / touch
             right_click = None      # position of a right click
 
-            # While the search box or the window "New tab" is active,
+            # While the search box or a window with a name field is active,
             # the letter keys must write text instead of giving commands.
-            typing = searching or dialog is not None
+            typing = searching or (dialog is not None and dialog["kind"] != "delete")
 
             if event.type == pygame.QUIT:
                 running = False
@@ -482,6 +614,16 @@ def run():
                         confirm = True
                     elif event.key == pygame.K_BACKSPACE:
                         backspace = True
+                    elif event.key == pygame.K_DELETE:
+                        delete_forward = True
+                    elif event.key == pygame.K_LEFT:
+                        text_move = "left"
+                    elif event.key == pygame.K_RIGHT:
+                        text_move = "right"
+                    elif event.key == pygame.K_HOME:
+                        text_move = "home"
+                    elif event.key == pygame.K_END:
+                        text_move = "end"
                     elif event.key == pygame.K_DOWN:
                         leave_search = True
                     elif event.unicode and event.unicode.isprintable():
@@ -493,6 +635,10 @@ def run():
                         back = True
                     elif event.key == pygame.K_F11:
                         pygame.display.toggle_fullscreen()
+                    elif event.key == pygame.K_F2:
+                        rename_key = True
+                    elif event.key == pygame.K_DELETE:
+                        delete_key = True
                     elif event.unicode == "/":
                         start_search = True
                     elif event.key == pygame.K_f:
@@ -570,64 +716,133 @@ def run():
                     tab_change = -1
                 elif event.button == BUTTON_TAB_NEXT:
                     tab_change = 1
+                elif event.button == BUTTON_START:
+                    edit_tab = True
 
             # --- Now we apply what we understood. ---
-            # Three situations, in order of priority:
-            #   1) the window "New tab" is open
-            #   2) the side panel is open
-            #   3) normal use
+            # Four situations, in order of priority:
+            #   1) a window (new / rename / delete) is open
+            #   2) the menu "Rename / Delete" is open
+            #   3) the side panel "Add to tab" is open
+            #   4) normal use
 
-            # ===== 1) The window "New tab" =====
+            # ===== 1) A window =====
             if dialog is not None:
-                if typed:
-                    if dialog["fresh"]:
-                        dialog["text"] = ""        # the first letter replaces the proposed name
-                        dialog["fresh"] = False
-                    if len(dialog["text"]) < MAX_TAB_NAME_LENGTH:
-                        dialog["text"] += typed
-                    dialog["error"] = ""
+                kind = dialog["kind"]
 
-                if backspace:
-                    if dialog["fresh"]:
-                        dialog["text"] = ""
-                        dialog["fresh"] = False
-                    else:
-                        dialog["text"] = dialog["text"][:-1]
-                    dialog["error"] = ""
+                if kind == "delete":
+                    # The window "Delete tab?": two buttons, "Delete" and "Cancel".
+                    if direction in ("left", "right"):
+                        dialog["focus"] = 1 - dialog["focus"]   # switch between 0 and 1
 
-                if click is not None and dialog_rects is not None:
-                    if dialog_rects["create"].collidepoint(click):
-                        confirm = True
-                    elif dialog_rects["cancel"].collidepoint(click):
-                        back = True
+                    if click is not None and dialog_rects is not None:
+                        if dialog_rects["main"].collidepoint(click):
+                            dialog["focus"] = 0
+                            confirm = True
+                        elif dialog_rects["cancel"].collidepoint(click):
+                            back = True
 
-                if back:
-                    dialog = None                  # cancel
-                elif confirm:
-                    error = name_error(custom_tabs, dialog["text"])
-                    if error:
-                        dialog["error"] = error    # the window stays open and shows the problem
-                    else:
-                        name = dialog["text"].strip()
-                        create_tab(custom_tabs, name)
-                        new_index = len(custom_tabs) - 1    # the new tab is the last one
-
-                        if dialog["game_index"] is not None:
-                            # Created from the panel: the game is added at once.
-                            toggle_game(custom_tabs, new_index,
-                                        game_key(games[dialog["game_index"]]))
-                            panel_row = new_index
-                            toast_text = "Added to " + name
-                        else:
-                            # Created from the "+" page: we open the new tab.
-                            current_tab = new_index + 2
-                            selected = 0
-                            toast_text = "Tab " + name + " created"
-
-                        toast_until = pygame.time.get_ticks() + TOAST_MILLISECONDS
+                    if back:
                         dialog = None
+                    elif confirm:
+                        if dialog["focus"] == 0:
+                            tab_index = dialog["tab_index"]
+                            name = custom_tabs[tab_index]["name"]
+                            delete_tab(custom_tabs, tab_index)
 
-            # ===== 2) The side panel "Add to tab" =====
+                            # Keep "current_tab" pointing to a tab that still exists.
+                            deleted_number = tab_index + 2
+                            if current_tab == deleted_number:
+                                current_tab = max(0, current_tab - 1)   # go to the previous tab
+                                selected = 0
+                            elif current_tab > deleted_number:
+                                current_tab -= 1   # the tabs after the deleted one shift back
+
+                            toast_text = "Tab " + name + " deleted"
+                            toast_until = pygame.time.get_ticks() + TOAST_MILLISECONDS
+                        dialog = None   # in both cases the window closes
+
+                else:
+                    # The windows with a name field: "New tab" and "Rename tab".
+                    if typed or backspace or delete_forward or text_move:
+                        if dialog["fresh"]:
+                            # The proposed name ("Tab 1") is replaced by the first letter
+                            # typed. Moving the cursor instead means "I want to edit it".
+                            if typed or backspace:
+                                dialog["text"] = ""
+                                dialog["cursor"] = 0
+                            dialog["fresh"] = False
+                        dialog["text"], dialog["cursor"] = edit_text(
+                            dialog["text"], dialog["cursor"], typed, backspace,
+                            delete_forward, text_move, MAX_TAB_NAME_LENGTH)
+                        dialog["error"] = ""
+
+                    if click is not None and dialog_rects is not None:
+                        if dialog_rects["main"].collidepoint(click):
+                            confirm = True
+                        elif dialog_rects["cancel"].collidepoint(click):
+                            back = True
+
+                    if back:
+                        dialog = None                  # cancel
+                    elif confirm:
+                        # When renaming, the tab can keep its own name (ignore_index).
+                        error = name_error(custom_tabs, dialog["text"], dialog["tab_index"])
+                        if error:
+                            dialog["error"] = error    # the window stays open and shows the problem
+                        else:
+                            name = dialog["text"].strip()
+
+                            if kind == "new":
+                                create_tab(custom_tabs, name)
+                                new_index = len(custom_tabs) - 1    # the new tab is the last one
+
+                                if dialog["game_index"] is not None:
+                                    # Created from the panel: the game is added at once.
+                                    toggle_game(custom_tabs, new_index,
+                                                game_key(games[dialog["game_index"]]))
+                                    panel_row = new_index
+                                    toast_text = "Added to " + name
+                                else:
+                                    # Created from the "+" page: we open the new tab.
+                                    current_tab = new_index + 2
+                                    selected = 0
+                                    toast_text = "Tab " + name + " created"
+                            else:
+                                rename_tab(custom_tabs, dialog["tab_index"], name)
+                                toast_text = "Renamed to " + name
+
+                            toast_until = pygame.time.get_ticks() + TOAST_MILLISECONDS
+                            dialog = None
+
+            # ===== 2) The menu "Rename / Delete" =====
+            elif tab_menu is not None:
+                if direction == "up":
+                    tab_menu["row"] = 0
+                elif direction == "down":
+                    tab_menu["row"] = 1
+
+                activate = confirm
+                if click is not None:
+                    if tab_menu_rect is not None and tab_menu_rect.collidepoint(click):
+                        for row, rect in tab_menu_rects.items():
+                            if rect.collidepoint(click):
+                                tab_menu["row"] = row
+                                activate = True
+                    else:
+                        back = True                  # a click outside closes the menu
+
+                if back or edit_tab:
+                    tab_menu = None
+                elif activate:
+                    tab_index = tab_menu["tab_index"]
+                    if tab_menu["row"] == 0:
+                        dialog = rename_dialog(custom_tabs, tab_index)
+                    else:
+                        dialog = delete_dialog(custom_tabs, tab_index)
+                    tab_menu = None
+
+            # ===== 3) The side panel "Add to tab" =====
             elif panel_open:
                 rows_count = len(custom_tabs) + 1    # the custom tabs + "New tab"
                 if direction == "up":
@@ -659,21 +874,25 @@ def run():
                         # The last row: create a new tab for this game.
                         dialog = new_dialog(custom_tabs, panel_game)
 
-            # ===== 3) Normal use =====
+            # ===== 4) Normal use =====
             else:
+                # The custom tab that is open now (None if the open tab is not a custom one).
+                open_custom = current_tab - 2 if 2 <= current_tab < plus_index else None
+
                 if searching:
-                    if typed:
-                        search_text += typed
-                        selected = 0
-                    if backspace:
-                        search_text = search_text[:-1]
-                        selected = 0
+                    if typed or backspace or delete_forward or text_move:
+                        search_text, search_cursor = edit_text(
+                            search_text, search_cursor, typed, backspace,
+                            delete_forward, text_move, SEARCH_MAX_LENGTH)
+                        if typed or backspace or delete_forward:
+                            selected = 0   # the text changed: back to the first game
                     if confirm or leave_search:
                         searching = False
                         confirm = False   # this Enter only stops the typing: it must not launch
 
                 if start_search:
                     searching = True
+                    search_cursor = len(search_text)   # the cursor goes at the end
 
                 if tab_change:
                     # "%" wraps around: after the last tab we go back to the first.
@@ -684,6 +903,7 @@ def run():
                     if searching or search_text:
                         searching = False       # first "back": clear the search
                         search_text = ""
+                        search_cursor = 0
                         selected = 0
                     elif current_tab == plus_index:
                         current_tab = 0         # from the "+" page: go back to "All"
@@ -691,28 +911,47 @@ def run():
                     else:
                         running = False         # nothing to clear: quit
 
-                # Right click on a game: select it and open the panel.
+                # Edit the open custom tab: Start opens the menu, F2 renames, Delete deletes.
+                if open_custom is not None:
+                    if edit_tab:
+                        tab_menu = {"tab_index": open_custom, "row": 0}
+                    elif rename_key:
+                        dialog = rename_dialog(custom_tabs, open_custom)
+                    elif delete_key:
+                        dialog = delete_dialog(custom_tabs, open_custom)
+
+                # Right click: on a custom tab it opens the menu, on a game it opens the panel.
                 if right_click is not None:
-                    for position, rect in tile_rects.items():
-                        if rect.collidepoint(right_click):
-                            selected = position
-                            open_panel = True
+                    if tab_area.collidepoint(right_click):
+                        for number, rect in tab_rects.items():
+                            if 2 <= number < plus_index and rect.collidepoint(right_click):
+                                tab_menu = {"tab_index": number - 2, "row": 0}
+                    else:
+                        for position, rect in tile_rects.items():
+                            if rect.collidepoint(right_click):
+                                selected = position
+                                open_panel = True
 
                 # Left click / touch.
                 if click is not None:
                     if search_rect.collidepoint(click):
                         searching = True
+                        search_cursor = len(search_text)
                     else:
                         searching = False
                         handled = False
 
-                        # a) the tabs
+                        # a) the tabs (and the "..." button of the open custom tab)
                         if tab_area.collidepoint(click):
-                            for number, rect in tab_rects.items():
-                                if rect.collidepoint(click):
-                                    current_tab = number
-                                    selected = 0
-                                    handled = True
+                            if options_rect is not None and options_rect.collidepoint(click):
+                                tab_menu = {"tab_index": current_tab - 2, "row": 0}
+                                handled = True
+                            else:
+                                for number, rect in tab_rects.items():
+                                    if rect.collidepoint(click):
+                                        current_tab = number
+                                        selected = 0
+                                        handled = True
 
                         # b) the big "New Tab" button of the "+" page
                         if (not handled and new_tab_rect is not None
@@ -756,11 +995,25 @@ def run():
                 elif current_tab == plus_index and confirm and dialog is None:
                     dialog = new_dialog(custom_tabs, None)   # Enter / A on the "+" page
 
+        # While the user types, a key held down must repeat (like in any text field):
+        # after 400 milliseconds it repeats every 40 milliseconds. Outside the text
+        # fields the repeat stays OFF, otherwise holding Enter would launch a game
+        # many times.
+        want_repeat = searching or (dialog is not None and dialog["kind"] != "delete")
+        if want_repeat != repeat_on:
+            if want_repeat:
+                pygame.key.set_repeat(400, 40)
+            else:
+                pygame.key.set_repeat()   # with no numbers: the repeat is switched off
+            repeat_on = want_repeat
+
         # After the events everything may have changed: we calculate it again
         # and we make sure the numbers are still valid.
         plus_index = 2 + len(custom_tabs)
         if current_tab > plus_index:
             current_tab = 0
+        if tab_menu is not None and tab_menu["tab_index"] >= len(custom_tabs):
+            tab_menu = None
         visible = get_visible(games, search_text,
                               get_allowed_keys(current_tab, favorites, custom_tabs))
         selected = min(selected, len(visible) - 1) if visible else 0
@@ -779,19 +1032,21 @@ def run():
 
         if search_text or searching:
             shown = search_text
-            # While typing, a "|" blinks every half a second (500 milliseconds).
-            if searching and (pygame.time.get_ticks() // 500) % 2 == 0:
-                shown += "|"
-            # If the text is too long for the box, we show only its last part.
-            while len(shown) > 1 and hint_font.size(shown)[0] > SEARCH_WIDTH - 24:
-                shown = shown[1:]
             text_color = TEXT_COLOR
         else:
             shown = "Press / to search"
             text_color = HINT_COLOR
         search_label = hint_font.render(shown, True, text_color)
+        screen.set_clip(search_rect.inflate(-8, -4))   # whatever is too long is cut at the edge
         screen.blit(search_label, (search_rect.x + 12,
                                    search_rect.centery - search_label.get_height() // 2))
+        # While typing, a blinking cursor (every half a second) shows where
+        # the next letter will be written.
+        if searching and (pygame.time.get_ticks() // 500) % 2 == 0:
+            caret_x = search_rect.x + 12 + hint_font.size(search_text[:search_cursor])[0]
+            pygame.draw.line(screen, TEXT_COLOR, (caret_x, search_rect.y + 9),
+                             (caret_x, search_rect.bottom - 9), 2)
+        screen.set_clip(None)
 
         # Number of games and controller status, on the right.
         if len(visible) != len(games) and current_tab != plus_index:
@@ -810,7 +1065,7 @@ def run():
 
         # The tabs: "All", "Favorites", the custom ones and the "+" button.
         labels = ["All", "Favorites"] + [tab["name"] for tab in custom_tabs] + ["+"]
-        strip = layout_tab_strip(labels, hint_font)
+        strip = layout_tab_strip(labels, hint_font, current_tab)
 
         # The area available for the tabs: between the search box and the right texts.
         area_left = search_rect.right + 16
@@ -824,18 +1079,30 @@ def run():
             offset = max(0, strip[current_tab].right - tab_area.width)
 
         tab_rects.clear()
+        options_rect = None
         screen.set_clip(tab_area)    # everything we draw now is cut at the edges of tab_area
         for number, relative_rect in enumerate(strip):
             rect = relative_rect.move(tab_area.x - offset, 0)
             tab_rects[number] = rect
             pygame.draw.rect(screen, SELECTED_COLOR if number == current_tab else TILE_COLOR,
                              rect, border_radius=10)
+
             if number == len(strip) - 1:
-                draw_plus(screen, rect.center, 16, TEXT_COLOR)
+                draw_plus(screen, rect.center, 16, TEXT_COLOR)   # the "+" button
             else:
+                # The open custom tab keeps the right part of the button for the "...".
+                has_options = number == current_tab and number >= 2
+                label_width = rect.width - (OPTIONS_WIDTH if has_options else 0)
                 tab_label = hint_font.render(labels[number], True, TEXT_COLOR)
-                screen.blit(tab_label, (rect.centerx - tab_label.get_width() // 2,
+                screen.blit(tab_label, (rect.x + label_width // 2 - tab_label.get_width() // 2,
                                         rect.centery - tab_label.get_height() // 2))
+                if has_options:
+                    # Three dots, one above the other: the "options" button.
+                    dots_x = rect.right - OPTIONS_WIDTH // 2 - 2
+                    for dot_y in (-7, 0, 7):
+                        pygame.draw.circle(screen, TEXT_COLOR, (dots_x, rect.centery + dot_y), 2)
+                    options_rect = pygame.Rect(rect.right - OPTIONS_WIDTH - 4, rect.y,
+                                               OPTIONS_WIDTH + 4, rect.height)
         screen.set_clip(None)        # back to drawing on the whole window
 
         tile_rects.clear()
@@ -948,19 +1215,26 @@ def run():
                     pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
                                      width=OUTLINE_WIDTH, border_radius=14)
 
-        # Help text at the bottom.
-        hint = small_font.render(
-            "Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
-            " | LB/RB/Tab: change tab | /: search | Esc/B: back",
-            True, HINT_COLOR)
+        # Help text at the bottom (a custom tab has a few extra commands).
+        hint_text = ("Arrows/D-pad: move | Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
+                     " | LB/RB/Tab: change tab | /: search | Esc/B: back")
+        if 2 <= current_tab < plus_index:
+            hint_text = hint_text.replace("/: search", "Start/F2/Del: edit tab")
+        hint = small_font.render(hint_text, True, HINT_COLOR)
         screen.blit(hint, (GAP, height - hint.get_height() - 10))
 
-        # The side panel and the window "New tab" are drawn on top of everything.
+        # The panels and windows are drawn on top of everything.
         if panel_open:
             panel_rect, panel_rects = draw_panel(screen, fonts, games[panel_game],
                                                  custom_tabs, panel_row)
         else:
             panel_rect, panel_rects = None, {}
+
+        if tab_menu is not None:
+            tab_menu_rect, tab_menu_rects = draw_tab_menu(
+                screen, fonts, custom_tabs[tab_menu["tab_index"]]["name"], tab_menu["row"])
+        else:
+            tab_menu_rect, tab_menu_rects = None, {}
 
         if dialog is not None:
             dialog_rects = draw_dialog(screen, fonts, dialog)
