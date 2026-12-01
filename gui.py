@@ -13,7 +13,7 @@ from steam_scanner import scan_steam_games, find_steam_folder
 from covers import add_covers
 from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
-                  default_tab_name, name_error, toggle_game, move_tab)
+                  default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
 from main import launch_game
 
 # --- Settings: easy to change if you want a different look ---
@@ -36,6 +36,10 @@ PANEL_ROW_HEIGHT = 52       # height of each row of the panels
 OPTIONS_WIDTH = 30          # extra width of the open custom tab, for the "..." button
 ARROW_WIDTH = 30            # width of each arrow of the open custom tab (edit mode)
 EDIT_BUTTON_WIDTH = 44      # width of the pencil button
+DRAG_THRESHOLD = 10         # pixels to move before a press becomes a drag (a tap stays a tap)
+SLIDE_SPEED = 0.3           # how fast tabs glide to their place (0 = never, 1 = instantly)
+EDGE_SCROLL_ZONE = 50       # while dragging, this close to the edge of the tabs the strip scrolls
+EDGE_SCROLL_SPEED = 10      # pixels the strip scrolls at every frame in that case
 TOAST_MILLISECONDS = 2200   # how long the small messages stay on screen
 
 # Colors are written as (red, green, blue), each number from 0 to 255.
@@ -279,6 +283,30 @@ def layout_tab_strip(labels, font, current_tab, edit_mode):
         rects.append(pygame.Rect(x, BAR_Y, width, BAR_HEIGHT))
         x += width + 8
     return rects
+
+
+def drag_x(drag, width, tab_area, offset):
+    """Where the dragged tab is while the finger / mouse moves, measured in the
+    same coordinates as the tab strip. The tab follows the pointer but cannot
+    leave the tab area."""
+    x = drag["pos"][0] - drag["grab_dx"] - (tab_area.x - offset)
+    low = offset
+    high = max(low, offset + tab_area.width - width)
+    return max(low, min(x, high))
+
+
+def drag_target(drag, base_strip, plus_index, tab_area, offset):
+    """The place (among the custom tabs) where the dragged tab would land if the
+    user let it go now. We count how many of the OTHER custom tabs have their
+    centre on the left of the centre of the dragged tab."""
+    number = drag["number"]
+    width = base_strip[number].width
+    centre = drag_x(drag, width, tab_area, offset) + width / 2
+    target = 0
+    for other in range(2, plus_index):
+        if other != number and base_strip[other].centerx < centre:
+            target += 1
+    return target
 
 
 def edit_text(text, cursor, typed, backspace, delete_forward, move, max_length):
@@ -621,6 +649,12 @@ def run():
     tab_menu_rects = {}
     dialog_rects = None
 
+    # Dragging a tab with the mouse or a finger.
+    drag = None               # None, or information about the tab that is being dragged
+    base_strip = []           # the tab positions in their normal order (used by the drag)
+    slide = {}                # the position each tab shows right now (for the gliding effect)
+    view_offset = 0.0         # how much the strip is slid to the left right now (it glides too)
+
     running = True
 
     while running:
@@ -721,6 +755,28 @@ def run():
                     click = event.pos
                 elif event.button == 3:
                     right_click = event.pos
+
+            elif event.type == pygame.MOUSEMOTION:
+                # The pointer (or the finger) moved: if a tab is held, it follows.
+                if drag is not None:
+                    drag["pos"] = event.pos
+                    distance = (abs(event.pos[0] - drag["start"][0])
+                                + abs(event.pos[1] - drag["start"][1]))
+                    if distance > DRAG_THRESHOLD:
+                        drag["active"] = True      # it moved enough: this is a real drag
+                    if drag["active"]:
+                        drag["target"] = drag_target(drag, base_strip, plus_index,
+                                                     tab_area, round(view_offset))
+
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                # The pointer (or the finger) was released: the tab lands in its new place.
+                if drag is not None:
+                    if drag["active"] and 2 <= drag["number"] < plus_index:
+                        drag["pos"] = event.pos
+                        target = drag_target(drag, base_strip, plus_index,
+                                             tab_area, round(view_offset))
+                        current_tab = move_tab_to(custom_tabs, drag["number"] - 2, target) + 2
+                    drag = None
 
             # --- Controller events ---
             elif event.type == pygame.JOYDEVICEADDED:
@@ -962,6 +1018,10 @@ def run():
                     current_tab = (current_tab + tab_change) % (plus_index + 1)
                     selected = 0
 
+                if back and drag is not None and drag["active"]:
+                    drag = None                 # "back" while dragging: the tab goes back
+                    back = False
+
                 if back:
                     if edit_mode:
                         edit_mode = False       # first "back": leave the edit mode
@@ -1031,7 +1091,7 @@ def run():
                                     handled = True
 
                         # a) the tabs (and the "..." button of the open custom tab)
-                        if tab_area.collidepoint(click):
+                        if not handled and tab_area.collidepoint(click):
                             if options_rect is not None and options_rect.collidepoint(click):
                                 tab_menu = {"tab_index": current_tab - 2, "row": 0}
                                 handled = True
@@ -1041,6 +1101,12 @@ def run():
                                         current_tab = number
                                         selected = 0
                                         handled = True
+                                        if 2 <= number < plus_index:
+                                            # A custom tab: it may be the start of a drag.
+                                            # It becomes a real drag only if the pointer moves.
+                                            drag = {"number": number, "start": click,
+                                                    "pos": click, "grab_dx": click[0] - rect.x,
+                                                    "active": False, "target": number - 2}
 
                         # b) the big "New Tab" button of the "+" page
                         if (not handled and new_tab_rect is not None
@@ -1154,7 +1220,8 @@ def run():
 
         # The tabs: "All", "Favorites", the custom ones and the "+" button.
         labels = ["All", "Favorites"] + [tab["name"] for tab in custom_tabs] + ["+"]
-        strip = layout_tab_strip(labels, hint_font, current_tab, edit_mode)
+        # The normal positions of the tabs, in their normal order.
+        base_strip = layout_tab_strip(labels, hint_font, current_tab, edit_mode)
 
         # The area available for the tabs: between the search box and the right texts.
         area_left = search_rect.right + 16
@@ -1164,28 +1231,107 @@ def run():
                                 EDIT_BUTTON_WIDTH, BAR_HEIGHT)
         tab_area = pygame.Rect(area_left, BAR_Y, max(0, edit_rect.x - 8 - area_left), BAR_HEIGHT)
 
+        # A drag only makes sense for the open custom tab (if it changed, the drag is over).
+        if drag is not None and (drag["number"] != current_tab or current_tab >= plus_index):
+            drag = None
+        dragging = drag is not None and drag["active"]
+        drag_number = drag["number"] if dragging else None
+
+        # The order in which the tabs are shown. While dragging, the dragged tab
+        # leaves its place and the others make room where it would land.
+        order = list(range(len(labels)))
+        if dragging:
+            drag["target"] = drag_target(drag, base_strip, plus_index, tab_area,
+                                         round(view_offset))
+            customs = [n for n in range(2, plus_index) if n != drag_number]
+            customs.insert(drag["target"], drag_number)
+            order = [0, 1] + customs + [plus_index]
+        shown_labels = [labels[n] for n in order]
+        shown = layout_tab_strip(shown_labels, hint_font, order.index(current_tab), edit_mode)
+        strip = {number: shown[place] for place, number in enumerate(order)}
+
         # If the tabs are too many to fit, we slide them to the left
-        # so that the open tab is always fully visible.
-        offset = 0
-        if strip[-1].right > tab_area.width:
-            offset = max(0, strip[current_tab].right - tab_area.width)
+        # so that the open tab is always fully visible. The slide glides smoothly.
+        max_offset = max(0, shown[-1].right - tab_area.width)   # 0 when all the tabs fit
+        if dragging:
+            # While dragging near the left or right edge of the tab area, the strip
+            # scrolls by itself, so the tab can reach tabs that are out of view.
+            if drag["pos"][0] > tab_area.right - EDGE_SCROLL_ZONE:
+                view_offset += EDGE_SCROLL_SPEED
+            elif drag["pos"][0] < tab_area.x + EDGE_SCROLL_ZONE:
+                view_offset -= EDGE_SCROLL_SPEED
+            view_offset = max(0.0, min(view_offset, float(max_offset)))
+        else:
+            target_offset = 0
+            if max_offset > 0:
+                target_offset = max(0, strip[current_tab].right - tab_area.width)
+            view_offset += (target_offset - view_offset) * SLIDE_SPEED
+            if abs(target_offset - view_offset) < 0.5:
+                view_offset = float(target_offset)
+        offset = round(view_offset)
+
+        # Every tab glides from where it is to where it should be (instead of jumping).
+        # We find a tab again by its name, so it keeps gliding even if its number changes.
+        slide_keys = {}
+        for number in range(len(labels)):
+            if 2 <= number < plus_index:
+                slide_keys[number] = ("tab", labels[number])
+            else:
+                slide_keys[number] = ("fixed", min(number, 2))
+        for old_key in [key for key in slide if key not in slide_keys.values()]:
+            del slide[old_key]                     # a tab that does not exist any more
+        for number, key in slide_keys.items():
+            goal = strip[number].x
+            if key not in slide:
+                slide[key] = float(goal)           # a new tab simply appears in its place
+            elif dragging and number == drag_number:
+                slide[key] = float(drag_x(drag, strip[number].width, tab_area, offset))
+            else:
+                slide[key] += (goal - slide[key]) * SLIDE_SPEED
+                if abs(goal - slide[key]) < 0.5:
+                    slide[key] = float(goal)
 
         tab_rects.clear()
         arrow_rects.clear()
         options_rect = None
-        screen.set_clip(tab_area)    # everything we draw now is cut at the edges of tab_area
-        for number, relative_rect in enumerate(strip):
+        # Everything we draw now is cut at the edges of tab_area
+        # (a bit taller while dragging, so the "lifted" tab and its shadow are not cut).
+        screen.set_clip(tab_area.inflate(0, 16) if dragging else tab_area)
+
+        # The dragged tab is drawn last, so it stays above all the others.
+        draw_order = [n for n in order if n != drag_number]
+        if dragging:
+            draw_order.append(drag_number)
+
+        for number in draw_order:
+            is_dragged = dragging and number == drag_number
+            relative_rect = pygame.Rect(round(slide[slide_keys[number]]), BAR_Y,
+                                        strip[number].width, BAR_HEIGHT)
             rect = relative_rect.move(tab_area.x - offset, 0)
             tab_rects[number] = rect
-            pygame.draw.rect(screen, SELECTED_COLOR if number == current_tab else TILE_COLOR,
-                             rect, border_radius=10)
+            fill_color = SELECTED_COLOR if number == current_tab else TILE_COLOR
 
-            if number == len(strip) - 1:
+            if is_dragged:
+                # The empty "slot" where the tab will land if it is released now.
+                slot = strip[number].move(tab_area.x - offset, 0)
+                pygame.draw.rect(screen, HINT_COLOR, slot, width=2, border_radius=10)
+                # The tab is "lifted": bigger, with a soft shadow below it.
+                rect = rect.inflate(10, 8).move(0, -4)
+                shadow = pygame.Surface(rect.size, pygame.SRCALPHA)
+                pygame.draw.rect(shadow, (0, 0, 0, 110), shadow.get_rect(), border_radius=12)
+                screen.blit(shadow, rect.move(0, 7).topleft)
+                pygame.draw.rect(screen, fill_color, rect, border_radius=12)
+                pygame.draw.rect(screen, TEXT_COLOR, rect, width=2, border_radius=12)
+            else:
+                pygame.draw.rect(screen, fill_color, rect, border_radius=10)
+
+            if number == plus_index:
                 draw_plus(screen, rect.center, 16, TEXT_COLOR)   # the "+" button
             else:
                 # The open custom tab has extra space: on the right for the "..." button
                 # or, in edit mode, one arrow on each side.
-                is_open_custom = number == current_tab and number >= 2
+                # (while it is being dragged, the tab shows only its name)
+                is_open_custom = number == current_tab and number >= 2 and not is_dragged
                 left_margin = ARROW_WIDTH if (is_open_custom and edit_mode) else 0
                 if is_open_custom:
                     right_margin = ARROW_WIDTH if edit_mode else OPTIONS_WIDTH
@@ -1237,7 +1383,7 @@ def run():
             pygame.draw.rect(screen, (36, 48, 90), banner, border_radius=8)
             pygame.draw.rect(screen, SELECTED_COLOR, banner, width=1, border_radius=8)
             if 2 <= current_tab < plus_index:
-                banner_text = ("Edit mode: Left / Right moves the open tab  |  "
+                banner_text = ("Edit mode: drag a tab, or Left / Right moves the open tab  |  "
                                "LB / RB chooses another tab  |  Enter / A / B: done")
             else:
                 banner_text = ("Edit mode: this tab cannot be moved  |  "

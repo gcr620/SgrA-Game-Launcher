@@ -99,6 +99,19 @@ def move_tab(tabs, tab_index, step):
     return new_index
 
 
+def move_tab_to(tabs, from_index, to_index):
+    """Moves a tab to ANY place of the list (used when the user drags a tab)
+    and saves. The tabs in between shift by one place.
+    Returns the new place of the tab."""
+    to_index = max(0, min(to_index, len(tabs) - 1))   # keep the place inside the list
+    if to_index == from_index:
+        return from_index                             # same place: nothing to do
+    tab = tabs.pop(from_index)                        # take the tab out of the list...
+    tabs.insert(to_index, tab)                        # ...and put it in its new place
+    save_tabs(tabs)
+    return to_index
+
+
 def delete_tab(tabs, tab_index):
     """Removes a tab from the list and saves.
     The games are not deleted: only the tab (the list of games inside it)."""
