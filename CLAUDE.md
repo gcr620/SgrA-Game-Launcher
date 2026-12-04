@@ -48,7 +48,7 @@ Done so far:
 
 Next work, in order:
 
-1. **On-screen keyboard** for search and tab names (needed for touch and controller on the ROG Ally).
+1. ~~On-screen keyboard~~ — done (in review): see "On-screen keyboard" below.
 2. Layout for small screens (7 inch, 1920×1080).
 3. Steam Controller recognised as a real gamepad (today it works as keyboard).
 4. Phase 5 (style, UI, UX) — the current screen is intentionally plain.
@@ -70,6 +70,9 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
 | `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
 | `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
+| `keyboard.py` | On-screen keyboard: layout, state, long-press accents, drawing. Returns actions, never edits text. |
+| `text_tools.py` | `fold_text()`: removes accents and case, so the search ignores them ("pokemon" finds "Pokémon"). |
+| `tests/` | Automatic tests (`unittest`), run with `python -m unittest discover -s tests`. Must not import `gui.py`. |
 | `test.py` | Very first test script from Phase 0. May be obsolete. |
 | `.gitignore` | Must ignore `games.json`, `favorites.json`, `tabs.json`, `covers/`, `__pycache__/`. |
 
@@ -120,6 +123,12 @@ Touch arrives as a left mouse button event.
 | LB / RB | Previous / next tab |
 | View | Edit mode |
 | Start | Tab options (rename / delete) for the open custom tab |
+| L3 (button 8) | Start searching (also: Up from the first row of games) |
+
+While the on-screen keyboard is open the buttons change meaning:
+A types the highlighted key (hold ~0.5 s for accents), X Backspace (repeats), Y space,
+LB/RB move the cursor, Start confirms (Done), B closes the accents strip or the keyboard
+(search: keeps the text; New/Rename tab: Cancel). Directions move the highlighted key.
 
 The Steam Controller, outside Steam, sends keyboard events (lizard mode). It is not yet
 recognised as a gamepad.
@@ -133,6 +142,19 @@ Arrows move, Enter launches, Esc goes back, `/` starts search, `F` favourite, `A
 
 `pygame.key.set_repeat` is enabled only while a text field is open. `edit_text()` applies one
 editing action (typing, Backspace, Delete, cursor left/right/home/end) and returns the new text and cursor.
+
+### On-screen keyboard
+
+- Shown at the bottom (45% of the height) when a text field opens with touch or controller
+  (`last_input` is "touch" or "pad"); hidden when the physical keyboard is used; a controller press
+  or a finger on the field shows it again. Mouse clicks do not show it.
+- `keyboard.py` returns actions (`("type", ch)`, `("backspace",)`, `("move", dir)`, `("done",)`);
+  `gui.py` turns them into the usual flags (`typed`, `backspace`, `text_move`, `confirm`), so
+  `edit_text()` stays the only code that changes text. Time-based actions (Backspace repeat,
+  more than one action at once) are posted as the custom event `KEYBOARD_EVENT`.
+- Long press (`LONG_PRESS_MS = 500`) on a, e, i, o, u, c, n opens the accents strip; keys with
+  accents have a small dot. Shift is one-shot.
+- While it is open, the grid ends at the keyboard top and dialogs are centered above it.
 
 ## Known limitations and open questions
 
@@ -158,7 +180,9 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 - There is no automated test suite yet. Test the window by running `gui.py` (or the main entry point)
   and checking keyboard, mouse, touch and controller behaviour.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
-- A headless test with a fake `pygame` module was used to check tab drag and reorder logic. It is not in this repo.
+- Automatic tests: `python -m unittest discover -s tests` (keyboard logic, layout, `fold_text`).
+- A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
+  was used to check the on-screen keyboard (and earlier the tab drag). It is not in this repo.
 
 ## Git
 
