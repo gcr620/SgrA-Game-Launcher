@@ -99,6 +99,14 @@ class LongPressTests(unittest.TestCase):
 
 
 class BackspaceRepeatTests(unittest.TestCase):
+    def test_button_x_does_not_move_the_highlight(self):
+        kb = osk.new_keyboard()
+        kb["row"], kb["col"] = osk.find_key("g")
+        row, col = osk.find_key("BACKSPACE")
+        osk.begin_press(kb, row, col, 0, move_focus_to_key=False)
+        osk.end_press(kb, 10)
+        self.assertEqual(osk.focused_key(kb), "g")
+
     def test_backspace_repeats_while_held(self):
         kb = osk.new_keyboard()
         row, col = osk.find_key("BACKSPACE")

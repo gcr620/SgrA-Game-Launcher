@@ -181,12 +181,15 @@ def tap_actions(kb, key):
     return [("type", text)]
 
 
-def begin_press(kb, row, col, now):
+def begin_press(kb, row, col, now, move_focus_to_key=True):
     """A key was pressed (finger down, or A held on the controller).
     Most keys act when they are RELEASED, because holding them may open
-    the accents instead. Backspace acts at once and then repeats."""
+    the accents instead. Backspace acts at once and then repeats.
+    move_focus_to_key=False keeps the highlight where it is: used by the
+    X button, which presses Backspace without the user choosing that key."""
     key = ROWS[row][col]
-    kb["row"], kb["col"] = row, col
+    if move_focus_to_key:
+        kb["row"], kb["col"] = row, col
     kb["popup"] = None
     kb["press"] = {"key": key, "row": row, "col": col, "start": now, "long": False}
     if key == BACKSPACE:
