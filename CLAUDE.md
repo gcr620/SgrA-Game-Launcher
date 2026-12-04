@@ -11,8 +11,8 @@ Read it fully before making changes.
 - Every part of the code must have **comments in English that explain its purpose**
   (what it does and why it is useful), written so a beginner can follow.
 - Keep functions small and named clearly. Explain new concepts the first time they appear.
-- When a change is **confirmed to work** by the owner, always propose a **git commit
-  message in English** (short subject line + a few lines of body, see "Git" below).
+- Changes reach `main` through **Pull Requests** (see "Git" below). The owner tests each PR
+  on their machine and merges it only when it works.
 - Claude may ask the owner questions whenever a decision is theirs to make.
 - Small Italian spelling corrections in the owner's messages are welcome, but never
   correct the code's English in a way that changes behaviour.
@@ -148,8 +148,10 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 ## Environment
 
 - Python 3.15, **pygame-ce 2.5.x** (install with `python -m pip install pygame-ce`; plain `pygame` did not install on the owner's machine).
-- Development machine: Windows. Repository is local Git, linked to GitHub.
-- The owner pushes to GitHub manually.
+- Development machine: Windows. Repository is local Git, linked to GitHub
+  (`gcr620/SgrA-Game-Launcher`).
+- Claude works in a cloud copy of the repository, so it cannot run the pygame window on the
+  owner's hardware: the owner does the real tests (screen, touch, controller) on Windows.
 
 ## Testing
 
@@ -163,7 +165,16 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 - Use small, focused commits, one per confirmed change.
 - Commit messages are in **English**: a short subject line (max ~70 characters), a blank line,
   then a few lines explaining what changed and why.
-- Propose the commit message after the owner confirms that a change works. The owner commits it.
+- **Workflow with Pull Requests:**
+  1. Claude writes the code on its own branch (never directly on `main`), commits and pushes it.
+  2. Claude opens a Pull Request towards `main`, with a description in English and the
+     branch name, plus short Italian testing steps in chat for the owner.
+  3. The owner tests the branch locally (`git fetch origin`, `git switch <branch>`, `python gui.py`,
+     then `git switch main`).
+  4. If something is wrong, the owner reports it; Claude fixes it on the same branch and the PR updates.
+  5. When it works, the owner merges the PR on GitHub and runs `git pull` on `main`.
+- Claude updates the roadmap page (the owner's claude.ai artifact "SgrA – Roadmap") whenever
+  a task is completed.
 - Never commit `games.json`, `favorites.json`, `tabs.json`, `covers/` or `__pycache__/`.
 
 Example:
