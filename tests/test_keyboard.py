@@ -244,7 +244,7 @@ class ControllerHelpTests(unittest.TestCase):
 
     def test_special_keys_show_their_controller_button(self):
         self.assertEqual(osk.BUTTON_BADGES, {"BACKSPACE": "X", "SPACE": "Y", "LEFT": "LB",
-                                             "RIGHT": "RB", "SHIFT": "R3", "DONE": "START"})
+                                             "RIGHT": "RB", "SHIFT": "L3", "DONE": "START"})
 
     def test_badges_stay_in_the_top_right_corner_of_their_key(self):
         for width, height in ((1920, 1080), (1280, 780)):

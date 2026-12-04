@@ -78,7 +78,7 @@ SPECIAL_LABELS = {SPACE: "Space", LEFT: "←", RIGHT: "→", DONE: "Done"}
 # The controller button that does the same job as a key. It is drawn as a small
 # "badge" in the top-right corner of the key, so the user learns the shortcut.
 # "START" is drawn as the symbol of the Start (menu) button: three short lines.
-BUTTON_BADGES = {BACKSPACE: "X", SPACE: "Y", LEFT: "LB", RIGHT: "RB", SHIFT: "R3", DONE: "START"}
+BUTTON_BADGES = {BACKSPACE: "X", SPACE: "Y", LEFT: "LB", RIGHT: "RB", SHIFT: "L3", DONE: "START"}
 BADGE_COLOR = (215, 215, 225)        # light grey badge...
 BADGE_TEXT_COLOR = (24, 26, 36)      # ...with dark text, readable on any key color
 
@@ -174,7 +174,7 @@ def move_focus(kb, direction):
 
 
 def toggle_shift(kb):
-    """Turns uppercase on or off: used by the Shift key and by R3 on the controller."""
+    """Turns uppercase on or off: used by the Shift key and by L3 on the controller."""
     kb["shift"] = not kb["shift"]
 
 
@@ -391,7 +391,7 @@ def draw_shift_icon(screen, rect, color, filled):
 
 def badge_rect(key_rect, label):
     """Returns where the controller badge of a key goes: its top-right corner.
-    One-letter badges (X, Y) and the Start symbol are round; LB, RB, R3 are wider."""
+    One-letter badges (X, Y) and the Start symbol are round; LB, RB, L3 are wider."""
     size = max(18, int(key_rect.height * 0.38))
     width = size if (len(label) == 1 or label == "START") else int(size * 1.6)
     return pygame.Rect(key_rect.right - width - 6, key_rect.y + 6, width, size)
