@@ -635,6 +635,7 @@ def run():
     current_tab = 0           # the open tab (0 = "All")
     search_text = ""          # what the user has typed in the search box
     searching = False         # True while the user is typing in the search box
+    search_focus = False      # True while the search box is highlighted (Up from the first row)
     search_cursor = 0         # where the cursor is inside the search text
     repeat_on = False         # True while a key held down repeats (only in text fields)
     edit_mode = False         # True while the user is editing the tabs (reordering them)
@@ -1145,6 +1146,7 @@ def run():
                 if edit_toggle:
                     edit_mode = not edit_mode
                     searching = False
+                    search_focus = False
 
                 if searching:
                     if typed or backspace or delete_forward or text_move:
@@ -1157,14 +1159,28 @@ def run():
                         searching = False
                         confirm = False   # this Enter only stops the typing: it must not launch
 
-                # Controller: "up" from the first row of games goes to the search box.
-                if (direction == "up" and pad_input and not edit_mode and not searching
+                # "Up" from the first row of games only HIGHLIGHTS the search box: the
+                # keyboard does not open, so a push too many while scrolling is harmless.
+                # Then A / Enter starts typing, Down or B / Esc goes back to the games.
+                if (direction == "up" and not edit_mode and not searching and not search_focus
                         and current_tab != plus_index and (not visible or selected < columns)):
-                    start_search = True
+                    search_focus = True
                     direction = None
+                elif search_focus:
+                    if direction == "down" or back:
+                        search_focus = False      # back to the games, nothing else happens
+                        back = False
+                    elif confirm:
+                        search_focus = False
+                        start_search = True       # A / Enter on the box: start typing
+                        confirm = False           # it must not launch a game
+                    # While the box is highlighted, the game commands do nothing.
+                    direction = None
+                    toggle_fav = open_panel = False
 
                 if start_search and not edit_mode:
                     searching = True
+                    search_focus = False   # typing now: the highlight is no longer needed
                     search_cursor = len(search_text)   # the cursor goes at the end
 
                 if tab_change:
@@ -1223,6 +1239,7 @@ def run():
 
                 # Left click / touch.
                 if click is not None:
+                    search_focus = False     # the mouse or the finger chooses by itself
                     if search_rect.collidepoint(click):
                         edit_mode = False    # clicking the search box ends the edit mode
                         searching = True
@@ -1353,12 +1370,19 @@ def run():
         screen.blit(title, (GAP, BAR_Y + BAR_HEIGHT // 2 - title.get_height() // 2))
 
         # The search box.
-        border_color = SELECTED_COLOR if searching else BOX_BORDER
+        border_color = SELECTED_COLOR if (searching or search_focus) else BOX_BORDER
         pygame.draw.rect(screen, BOX_COLOR, search_rect, border_radius=10)
         pygame.draw.rect(screen, border_color, search_rect, width=2, border_radius=10)
+        if search_focus:
+            # Highlighted with the controller: the same thick border as the selected game.
+            pygame.draw.rect(screen, SELECTED_COLOR, search_rect.inflate(12, 12),
+                             width=OUTLINE_WIDTH, border_radius=14)
 
         if search_text or searching:
             shown = search_text
+            text_color = TEXT_COLOR
+        elif search_focus:
+            shown = "Press A / Enter to search"
             text_color = TEXT_COLOR
         else:
             shown = "Press / or L3 to search"
@@ -1671,8 +1695,9 @@ def run():
                     add_rects[position] = pygame.Rect(plus_x - 2, badge_y - 4,
                                                       BADGE_SIZE + 4, BADGE_SIZE + 8)
 
-                # f) A colored border around the selected tile.
-                if position == selected:
+                # f) A colored border around the selected tile
+                # (not while the search box is the highlighted thing).
+                if position == selected and not search_focus:
                     pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
                                      width=OUTLINE_WIDTH, border_radius=14)
 

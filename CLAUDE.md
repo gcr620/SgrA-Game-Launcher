@@ -123,7 +123,8 @@ Touch arrives as a left mouse button event.
 | LB / RB | Previous / next tab |
 | View | Edit mode |
 | Start | Tab options (rename / delete) for the open custom tab |
-| L3 (button 8) | Start searching (also: Up from the first row of games) |
+| L3 (button 8) | Start searching directly |
+| Up (first row of games) | Highlight the search box only (`search_focus`); then A / Enter opens it, Down or B goes back |
 
 While the on-screen keyboard is open the buttons change meaning:
 A types the highlighted key (hold ~0.5 s for accents), X Backspace (repeats), Y space,
@@ -135,7 +136,7 @@ recognised as a gamepad.
 
 ### Keyboard
 
-Arrows move, Enter launches, Esc goes back, `/` starts search, `F` favourite, `A` add-to-tab panel,
+Arrows move (Up from the first row highlights the search box, Enter opens it), Enter launches, Esc goes back, `/` starts search, `F` favourite, `A` add-to-tab panel,
 `E` edit mode, Tab / Shift+Tab change tab, F2 rename, Delete removes a custom tab, F11 full screen.
 
 ### Text input
