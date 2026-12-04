@@ -15,6 +15,7 @@ from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
                   default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
 from main import launch_game
+from text_tools import fold_text
 
 # --- Settings: easy to change if you want a different look ---
 WINDOW_SIZE = (1280, 780)   # starting size of the window (width, height)
@@ -180,11 +181,13 @@ def get_visible(games, search_text, allowed_keys):
     """Returns the list of positions (in the list "games") of the games to show:
     only those that belong to the current tab and whose name contains the
     search text."""
-    search_lower = search_text.lower()   # lowercase, so "elden" finds "ELDEN RING"
+    # fold_text() removes accents and uppercase, so "elden" finds "ELDEN RING"
+    # and "pokemon" finds "Pokémon".
+    search_simple = fold_text(search_text)
     visible = []
     for index, game in enumerate(games):
         # "a not in b" is True when the text a is NOT contained in the text b.
-        if search_lower not in game["name"].lower():
+        if search_simple not in fold_text(game["name"]):
             continue
         if allowed_keys is not None and game_key(game) not in allowed_keys:
             continue
