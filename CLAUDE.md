@@ -11,8 +11,8 @@ Read it fully before making changes.
 - Every part of the code must have **comments in English that explain its purpose**
   (what it does and why it is useful), written so a beginner can follow.
 - Keep functions small and named clearly. Explain new concepts the first time they appear.
-- When a change is **confirmed to work** by the owner, always propose a **git commit
-  message in English** (short subject line + a few lines of body, see "Git" below).
+- Changes reach `main` through **Pull Requests** (see "Git" below). The owner tests each PR
+  on their machine and merges it only when it works.
 - Claude may ask the owner questions whenever a decision is theirs to make.
 - Small Italian spelling corrections in the owner's messages are welcome, but never
   correct the code's English in a way that changes behaviour.
@@ -48,7 +48,7 @@ Done so far:
 
 Next work, in order:
 
-1. **On-screen keyboard** for search and tab names (needed for touch and controller on the ROG Ally).
+1. ~~On-screen keyboard~~ — done (in review): see "On-screen keyboard" below.
 2. Layout for small screens (7 inch, 1920×1080).
 3. Steam Controller recognised as a real gamepad (today it works as keyboard).
 4. Phase 5 (style, UI, UX) — the current screen is intentionally plain.
@@ -70,6 +70,9 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
 | `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
 | `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
+| `keyboard.py` | On-screen keyboard: layout, state, long-press accents, drawing. Returns actions, never edits text. |
+| `text_tools.py` | `fold_text()`: removes accents and case, so the search ignores them ("pokemon" finds "Pokémon"). |
+| `tests/` | Automatic tests (`unittest`), run with `python -m unittest discover -s tests`. Must not import `gui.py`. |
 | `test.py` | Very first test script from Phase 0. May be obsolete. |
 | `.gitignore` | Must ignore `games.json`, `favorites.json`, `tabs.json`, `covers/`, `__pycache__/`. |
 
@@ -120,19 +123,44 @@ Touch arrives as a left mouse button event.
 | LB / RB | Previous / next tab |
 | View | Edit mode |
 | Start | Tab options (rename / delete) for the open custom tab |
+| L3 (button 8) | Start searching directly (on the on-screen keyboard: uppercase) |
+| Up (first row of games) | Highlight the search box only (`search_focus`); then A / Enter opens it, Down or B goes back |
+
+While the on-screen keyboard is open the buttons change meaning:
+A types the highlighted key (hold ~0.5 s for accents), X Backspace (repeats), Y space,
+LB/RB move the cursor, L3 toggles uppercase, Start confirms (Done), B closes the accents strip or the keyboard
+(search: keeps the text; New/Rename tab: Cancel). Directions move the highlighted key.
 
 The Steam Controller, outside Steam, sends keyboard events (lizard mode). It is not yet
 recognised as a gamepad.
 
 ### Keyboard
 
-Arrows move, Enter launches, Esc goes back, `/` starts search, `F` favourite, `A` add-to-tab panel,
+Arrows move (Up from the first row highlights the search box, Enter opens it), Enter launches, Esc goes back, `/` starts search, `F` favourite, `A` add-to-tab panel,
 `E` edit mode, Tab / Shift+Tab change tab, F2 rename, Delete removes a custom tab, F11 full screen.
 
 ### Text input
 
 `pygame.key.set_repeat` is enabled only while a text field is open. `edit_text()` applies one
 editing action (typing, Backspace, Delete, cursor left/right/home/end) and returns the new text and cursor.
+
+### On-screen keyboard
+
+- Shown at the bottom (45% of the height) when a text field opens with touch or controller
+  (`last_input` is "touch" or "pad"); hidden when the physical keyboard is used; a controller press
+  or a finger on the field shows it again. Mouse clicks do not show it.
+- `keyboard.py` returns actions (`("type", ch)`, `("backspace",)`, `("move", dir)`, `("done",)`);
+  `gui.py` turns them into the usual flags (`typed`, `backspace`, `text_move`, `confirm`), so
+  `edit_text()` stays the only code that changes text. Time-based actions (Backspace repeat,
+  more than one action at once) are posted as the custom event `KEYBOARD_EVENT`.
+- Long press (`LONG_PRESS_MS = 500`) on a, e, i, o, u, c, n opens the accents strip; keys with
+  accents have a small dot. Shift is one-shot (L3 toggles it too).
+- Special keys show the controller button that does the same job as a small badge in their
+  top-right corner (`BUTTON_BADGES`: ⌫ X, Space Y, ←/→ LB/RB, ⇧ L3, Done Start). The hint line
+  at the top only lists A and B, which have no key.
+- Text sizes grow with the key height (`font_sizes()`, ratios `LETTER_SIZE_RATIO`, `WORD_SIZE_RATIO`,
+  `HINT_SIZE_RATIO`): on the ROG Ally (keys 79 px tall) letters 43 px, "Space"/"Done" 33 px, hints 21 px.
+- While it is open, the grid ends at the keyboard top and dialogs are centered above it.
 
 ## Known limitations and open questions
 
@@ -148,22 +176,35 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 ## Environment
 
 - Python 3.15, **pygame-ce 2.5.x** (install with `python -m pip install pygame-ce`; plain `pygame` did not install on the owner's machine).
-- Development machine: Windows. Repository is local Git, linked to GitHub.
-- The owner pushes to GitHub manually.
+- Development machine: Windows. Repository is local Git, linked to GitHub
+  (`gcr620/SgrA-Game-Launcher`).
+- Claude works in a cloud copy of the repository, so it cannot run the pygame window on the
+  owner's hardware: the owner does the real tests (screen, touch, controller) on Windows.
 
 ## Testing
 
 - There is no automated test suite yet. Test the window by running `gui.py` (or the main entry point)
   and checking keyboard, mouse, touch and controller behaviour.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
-- A headless test with a fake `pygame` module was used to check tab drag and reorder logic. It is not in this repo.
+- Automatic tests: `python -m unittest discover -s tests` (keyboard logic, layout, `fold_text`).
+- A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
+  was used to check the on-screen keyboard (and earlier the tab drag). It is not in this repo.
 
 ## Git
 
 - Use small, focused commits, one per confirmed change.
 - Commit messages are in **English**: a short subject line (max ~70 characters), a blank line,
   then a few lines explaining what changed and why.
-- Propose the commit message after the owner confirms that a change works. The owner commits it.
+- **Workflow with Pull Requests:**
+  1. Claude writes the code on its own branch (never directly on `main`), commits and pushes it.
+  2. Claude opens a Pull Request towards `main`, with a description in English and the
+     branch name, plus short Italian testing steps in chat for the owner.
+  3. The owner tests the branch locally (`git fetch origin`, `git switch <branch>`, `python gui.py`,
+     then `git switch main`).
+  4. If something is wrong, the owner reports it; Claude fixes it on the same branch and the PR updates.
+  5. When it works, the owner merges the PR on GitHub and runs `git pull` on `main`.
+- Claude updates the roadmap page (the owner's claude.ai artifact "SgrA – Roadmap") whenever
+  a task is completed.
 - Never commit `games.json`, `favorites.json`, `tabs.json`, `covers/` or `__pycache__/`.
 
 Example:
