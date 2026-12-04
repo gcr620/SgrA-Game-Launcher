@@ -254,3 +254,172 @@ def popup_choose(kb, index=None):
 def close_popup(kb):
     """Closes the strip of the accents without typing anything."""
     kb["popup"] = None
+
+
+# ============================================================
+# Part 2: where the keys are on screen
+# ============================================================
+
+def layout_keyboard(width, height):
+    """Calculates where the keyboard and every key are, for a window of this size.
+    Returns (panel, keys): panel is the rectangle of the whole keyboard,
+    keys is a dictionary {(row, column): rectangle of that key}.
+    The same rectangles are used to draw the keys and to find the touched key."""
+    panel_height = int(height * KEYBOARD_HEIGHT_RATIO)
+    panel = pygame.Rect(0, height - panel_height, width, panel_height)
+
+    # The keys use the panel minus the border space and the line of the hints.
+    top = panel.y + PANEL_PADDING + HINT_HEIGHT
+    area_height = panel.bottom - PANEL_PADDING - top
+    row_height = (area_height - (len(ROWS) - 1) * KEY_GAP) // len(ROWS)
+
+    # The widest row is 12 units: one unit is the width of a normal key.
+    widest = max(sum(KEY_UNITS.get(key, 1) for key in row) for row in ROWS)
+    unit = min(MAX_UNIT, (width - 2 * PANEL_PADDING) / widest)
+
+    keys = {}
+    for row_number, row in enumerate(ROWS):
+        total = sum(KEY_UNITS.get(key, 1) for key in row)
+        left = panel.centerx - total * unit / 2     # every row is centered
+        y = top + row_number * (row_height + KEY_GAP)
+        start = 0
+        for col, key in enumerate(row):
+            units = KEY_UNITS.get(key, 1)
+            # The gap is taken from the right side of each key, so keys never touch.
+            keys[(row_number, col)] = pygame.Rect(round(left + start * unit), y,
+                                                  round(units * unit) - KEY_GAP, row_height)
+            start += units
+    return panel, keys
+
+
+def key_at(keys, pos):
+    """Returns (row, column) of the key under a point (a touch), or None."""
+    for position, rect in keys.items():
+        if rect.collidepoint(pos):
+            return position
+    return None
+
+
+def popup_rects(kb, keys, screen_width):
+    """Returns the rectangles of the accented letters: a strip just above
+    the held key, moved left or right if needed so it stays on screen."""
+    popup = kb["popup"]
+    if popup is None:
+        return []
+    key_rect = keys[(popup["row"], popup["col"])]
+    size = key_rect.width                   # every accent is as big as the key
+    count = len(popup["choices"])
+    total = count * size + (count - 1) * KEY_GAP
+    x = key_rect.centerx - total // 2
+    x = max(0, min(x, screen_width - total))   # keep it inside the window
+    y = key_rect.top - KEY_GAP - key_rect.height
+    return [pygame.Rect(x + index * (size + KEY_GAP), y, size, key_rect.height)
+            for index in range(count)]
+
+
+# ============================================================
+# Part 3: drawing
+# ============================================================
+
+_fonts = {}   # fonts already created, by size (creating a font is slow)
+
+
+def get_font(size):
+    """Returns the font of this size, creating it only the first time."""
+    if size not in _fonts:
+        _fonts[size] = pygame.font.SysFont("segoeui", size)
+    return _fonts[size]
+
+
+def draw_backspace_icon(screen, rect, color):
+    """Draws the Backspace symbol: an arrow-shaped box with an "x" inside."""
+    h = rect.height // 3
+    w = h * 2
+    cx, cy = rect.center
+    left = cx - w // 2
+    points = [(left, cy), (left + h // 2 + 2, cy - h // 2), (left + w, cy - h // 2),
+              (left + w, cy + h // 2), (left + h // 2 + 2, cy + h // 2)]
+    pygame.draw.polygon(screen, color, points, width=2)
+    x_center = left + w * 0.62
+    d = h // 4
+    pygame.draw.line(screen, color, (x_center - d, cy - d), (x_center + d, cy + d), 2)
+    pygame.draw.line(screen, color, (x_center - d, cy + d), (x_center + d, cy - d), 2)
+
+
+def draw_shift_icon(screen, rect, color, filled):
+    """Draws the Shift symbol: an arrow pointing up (filled when shift is on)."""
+    s = rect.height // 3
+    cx, cy = rect.center
+    points = [(cx, cy - s // 2 - 4), (cx + s // 2 + 2, cy), (cx + s // 4, cy),
+              (cx + s // 4, cy + s // 2), (cx - s // 4, cy + s // 2), (cx - s // 4, cy),
+              (cx - s // 2 - 2, cy)]
+    pygame.draw.polygon(screen, color, points, width=0 if filled else 2)
+
+
+def draw_keyboard(screen, kb, panel, keys):
+    """Draws the keyboard (and the strip of the accents, if it is open).
+    Returns the rectangles of the accents, so gui.py knows where they are."""
+    pygame.draw.rect(screen, PANEL_COLOR, panel)
+    pygame.draw.line(screen, PANEL_BORDER, panel.topleft, panel.topright, 2)
+
+    # The line with the controller commands, at the top of the panel.
+    hint_font = get_font(17)
+    hint = hint_font.render("A: type (hold for accents)   X: delete   Y: space   "
+                            "LB/RB: move cursor   Start: done   B: close", True, HINT_COLOR)
+    screen.blit(hint, (panel.centerx - hint.get_width() // 2,
+                       panel.y + PANEL_PADDING + (HINT_HEIGHT - hint.get_height()) // 2 - 4))
+
+    any_key = next(iter(keys.values()))
+    font = get_font(max(14, int(any_key.height * 0.45)))
+    small_font = get_font(max(12, int(any_key.height * 0.3)))
+    press = kb["press"]
+
+    for (row, col), rect in keys.items():
+        key = ROWS[row][col]
+        is_pressed = press is not None and (press["row"], press["col"]) == (row, col)
+
+        # The color of the key: blue while pressed (and Shift while on), "Done" always blue.
+        if is_pressed or (key == SHIFT and kb["shift"]):
+            color = ACTIVE_COLOR
+        elif key == DONE:
+            color = DONE_COLOR
+        elif len(key) == 1:
+            color = KEY_COLOR
+        else:
+            color = SPECIAL_KEY_COLOR
+        pygame.draw.rect(screen, color, rect, border_radius=8)
+
+        # What is written on the key.
+        if key == BACKSPACE:
+            draw_backspace_icon(screen, rect, TEXT_COLOR)
+        elif key == SHIFT:
+            draw_shift_icon(screen, rect, TEXT_COLOR, kb["shift"])
+        else:
+            text = SPECIAL_LABELS.get(key) or key_text(key, kb["shift"])
+            label = (small_font if key in (SPACE, DONE) else font).render(text, True, TEXT_COLOR)
+            screen.blit(label, (rect.centerx - label.get_width() // 2,
+                                rect.centery - label.get_height() // 2))
+
+        # The small mark: this key has accented letters (hold it to see them).
+        if key in VARIANTS:
+            pygame.draw.circle(screen, MARK_COLOR, (rect.right - 9, rect.y + 9), 3)
+
+        # The white border shows the key chosen with the controller.
+        if (row, col) == (kb["row"], kb["col"]) and kb["popup"] is None:
+            pygame.draw.rect(screen, FOCUS_COLOR, rect.inflate(6, 6), width=3, border_radius=10)
+
+    # The strip of the accents, on top of everything.
+    rects = popup_rects(kb, keys, screen.get_width())
+    if rects:
+        background = rects[0].union(rects[-1]).inflate(KEY_GAP * 2, KEY_GAP * 2)
+        pygame.draw.rect(screen, PANEL_COLOR, background, border_radius=12)
+        pygame.draw.rect(screen, PANEL_BORDER, background, width=2, border_radius=12)
+        for index, rect in enumerate(rects):
+            chosen = index == kb["popup"]["index"]
+            pygame.draw.rect(screen, ACTIVE_COLOR if chosen else KEY_COLOR, rect, border_radius=8)
+            label = font.render(kb["popup"]["choices"][index], True, TEXT_COLOR)
+            screen.blit(label, (rect.centerx - label.get_width() // 2,
+                                rect.centery - label.get_height() // 2))
+            if chosen:
+                pygame.draw.rect(screen, FOCUS_COLOR, rect.inflate(6, 6), width=3, border_radius=10)
+    return rects

@@ -10,6 +10,7 @@ import unittest
 
 # "dummy" = pygame draws in memory only, no real window is opened.
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")   # no sound card needed either
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pygame
@@ -147,6 +148,54 @@ class FocusTests(unittest.TestCase):
         self.assertFalse(self.kb["shift"])
         self.assertIsNone(self.kb["popup"])
         self.assertIsNone(self.kb["press"])
+
+
+class LayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.panel, self.keys = osk.layout_keyboard(1280, 780)
+
+    def test_panel_is_at_the_bottom(self):
+        self.assertEqual(self.panel.bottom, 780)
+        self.assertEqual(self.panel.height, int(780 * osk.KEYBOARD_HEIGHT_RATIO))
+
+    def test_every_key_has_a_rect_inside_the_panel(self):
+        count = sum(len(row) for row in osk.ROWS)
+        self.assertEqual(len(self.keys), count)
+        for rect in self.keys.values():
+            self.assertTrue(self.panel.contains(rect))
+
+    def test_keys_do_not_overlap(self):
+        rects = list(self.keys.values())
+        for first in range(len(rects)):
+            for second in range(first + 1, len(rects)):
+                self.assertFalse(rects[first].colliderect(rects[second]))
+
+    def test_key_at_finds_the_touched_key(self):
+        position = osk.find_key("g")
+        self.assertEqual(osk.key_at(self.keys, self.keys[position].center), position)
+        self.assertIsNone(osk.key_at(self.keys, (0, 0)))
+
+    def test_popup_rects_stay_on_screen(self):
+        kb = osk.new_keyboard()
+        row, col = osk.find_key("a")          # "a" is at the left edge, 6 accents
+        osk.begin_press(kb, row, col, 0)
+        osk.update(kb, 500)
+        rects = osk.popup_rects(kb, self.keys, 1280)
+        self.assertEqual(len(rects), 6)
+        for rect in rects:
+            self.assertGreaterEqual(rect.x, 0)
+            self.assertLessEqual(rect.right, 1280)
+            self.assertLessEqual(rect.bottom, self.keys[(row, col)].top)
+
+    def test_drawing_works(self):
+        pygame.init()
+        screen = pygame.Surface((1280, 780))
+        kb = osk.new_keyboard()
+        self.assertEqual(osk.draw_keyboard(screen, kb, self.panel, self.keys), [])
+        row, col = osk.find_key("e")
+        osk.begin_press(kb, row, col, 0)
+        osk.update(kb, 500)
+        self.assertEqual(len(osk.draw_keyboard(screen, kb, self.panel, self.keys)), 4)
 
 
 if __name__ == "__main__":
