@@ -232,5 +232,30 @@ class TextSizeTests(unittest.TestCase):
             self.assertLess(osk.get_font(hint).size(osk.HINT_TEXT)[0], width)
 
 
+class ControllerHelpTests(unittest.TestCase):
+    def test_toggle_shift_switches_uppercase(self):
+        kb = osk.new_keyboard()
+        osk.toggle_shift(kb)
+        self.assertTrue(kb["shift"])
+        self.assertEqual(press(kb, "b"), [("type", "B")])
+        osk.toggle_shift(kb)
+        osk.toggle_shift(kb)
+        self.assertFalse(kb["shift"])
+
+    def test_special_keys_show_their_controller_button(self):
+        self.assertEqual(osk.BUTTON_BADGES, {"BACKSPACE": "X", "SPACE": "Y", "LEFT": "LB",
+                                             "RIGHT": "RB", "SHIFT": "R3", "DONE": "START"})
+
+    def test_badges_stay_in_the_top_right_corner_of_their_key(self):
+        for width, height in ((1920, 1080), (1280, 780)):
+            panel, keys = osk.layout_keyboard(width, height)
+            for key, label in osk.BUTTON_BADGES.items():
+                rect = keys[osk.find_key(key)]
+                badge = osk.badge_rect(rect, label)
+                self.assertTrue(rect.contains(badge), key)
+                self.assertGreater(badge.centerx, rect.centerx, key)   # right half
+                self.assertLess(badge.centery, rect.centery, key)      # top half
+
+
 if __name__ == "__main__":
     unittest.main()

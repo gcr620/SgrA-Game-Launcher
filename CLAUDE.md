@@ -128,7 +128,7 @@ Touch arrives as a left mouse button event.
 
 While the on-screen keyboard is open the buttons change meaning:
 A types the highlighted key (hold ~0.5 s for accents), X Backspace (repeats), Y space,
-LB/RB move the cursor, Start confirms (Done), B closes the accents strip or the keyboard
+LB/RB move the cursor, R3 (button 9) toggles uppercase, Start confirms (Done), B closes the accents strip or the keyboard
 (search: keeps the text; New/Rename tab: Cancel). Directions move the highlighted key.
 
 The Steam Controller, outside Steam, sends keyboard events (lizard mode). It is not yet
@@ -154,7 +154,10 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
   `edit_text()` stays the only code that changes text. Time-based actions (Backspace repeat,
   more than one action at once) are posted as the custom event `KEYBOARD_EVENT`.
 - Long press (`LONG_PRESS_MS = 500`) on a, e, i, o, u, c, n opens the accents strip; keys with
-  accents have a small dot. Shift is one-shot.
+  accents have a small dot. Shift is one-shot (R3 toggles it too).
+- Special keys show the controller button that does the same job as a small badge in their
+  top-right corner (`BUTTON_BADGES`: ⌫ X, Space Y, ←/→ LB/RB, ⇧ R3, Done Start). The hint line
+  at the top only lists A and B, which have no key.
 - Text sizes grow with the key height (`font_sizes()`, ratios `LETTER_SIZE_RATIO`, `WORD_SIZE_RATIO`,
   `HINT_SIZE_RATIO`): on the ROG Ally (keys 79 px tall) letters 43 px, "Space"/"Done" 33 px, hints 21 px.
 - While it is open, the grid ends at the keyboard top and dialogs are centered above it.

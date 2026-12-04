@@ -72,6 +72,7 @@ BUTTON_TAB_NEXT = 5       # RB: next tab
 BUTTON_START = 7          # Start (the "menu" button): options of the open custom tab
 BUTTON_EDIT = 6           # View (the small button left of the center): edit mode
 BUTTON_SEARCH = 8         # L3 (press the left stick): start searching
+BUTTON_SHIFT = 9          # R3 (press the right stick): uppercase on the on-screen keyboard
 
 # How the tabs are numbered:
 #   0 = "All", 1 = "Favorites", 2 and more = the custom tabs,
@@ -947,6 +948,8 @@ def run():
                         kb_actions.append(("move", "right"))
                     elif pad_button == BUTTON_START:         # Start: done
                         kb_actions.append(("done",))
+                    elif pad_button == BUTTON_SHIFT:         # R3: uppercase on / off
+                        osk.toggle_shift(kb)
                     elif pad_button == BUTTON_BACK:          # B: close the accents, or the keyboard
                         if kb["popup"] is not None:
                             osk.close_popup(kb)

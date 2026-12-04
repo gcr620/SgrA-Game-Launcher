@@ -75,6 +75,13 @@ VARIANTS = {
 # The text written on the special keys (Backspace and Shift are drawn as icons).
 SPECIAL_LABELS = {SPACE: "Space", LEFT: "←", RIGHT: "→", DONE: "Done"}
 
+# The controller button that does the same job as a key. It is drawn as a small
+# "badge" in the top-right corner of the key, so the user learns the shortcut.
+# "START" is drawn as the symbol of the Start (menu) button: three short lines.
+BUTTON_BADGES = {BACKSPACE: "X", SPACE: "Y", LEFT: "LB", RIGHT: "RB", SHIFT: "R3", DONE: "START"}
+BADGE_COLOR = (215, 215, 225)        # light grey badge...
+BADGE_TEXT_COLOR = (24, 26, 36)      # ...with dark text, readable on any key color
+
 
 # ============================================================
 # Part 1: the state of the keyboard and what the keys do
@@ -166,10 +173,15 @@ def move_focus(kb, direction):
             kb["row"] = new_row
 
 
+def toggle_shift(kb):
+    """Turns uppercase on or off: used by the Shift key and by R3 on the controller."""
+    kb["shift"] = not kb["shift"]
+
+
 def tap_actions(kb, key):
     """What a short press on a key does. Returns the list of actions."""
     if key == SHIFT:
-        kb["shift"] = not kb["shift"]
+        toggle_shift(kb)
         return []
     if key == BACKSPACE:
         return [("backspace",)]
@@ -329,8 +341,8 @@ def popup_rects(kb, keys, screen_width):
 # ============================================================
 
 # The text of the line with the controller commands (at the top of the keyboard).
-HINT_TEXT = ("A: type (hold for accents)   X: delete   Y: space   "
-             "LB/RB: move cursor   Start: done   B: close")
+# The other buttons are shown as badges on their keys (see BUTTON_BADGES).
+HINT_TEXT = "A: type (hold for accents)      B: close keyboard"
 
 _fonts = {}   # fonts already created, by size (creating a font is slow)
 
@@ -377,6 +389,33 @@ def draw_shift_icon(screen, rect, color, filled):
     pygame.draw.polygon(screen, color, points, width=0 if filled else 2)
 
 
+def badge_rect(key_rect, label):
+    """Returns where the controller badge of a key goes: its top-right corner.
+    One-letter badges (X, Y) and the Start symbol are round; LB, RB, R3 are wider."""
+    size = max(18, int(key_rect.height * 0.38))
+    width = size if (len(label) == 1 or label == "START") else int(size * 1.6)
+    return pygame.Rect(key_rect.right - width - 6, key_rect.y + 6, width, size)
+
+
+def draw_badge(screen, key_rect, label):
+    """Draws the badge of a controller button on a key (for example "Y" on Space)."""
+    rect = badge_rect(key_rect, label)
+    if len(label) == 1 or label == "START":
+        pygame.draw.circle(screen, BADGE_COLOR, rect.center, rect.height // 2)   # round button
+    else:
+        pygame.draw.rect(screen, BADGE_COLOR, rect, border_radius=rect.height // 3)  # shoulder button
+    if label == "START":
+        # The Start (menu) button symbol: three short horizontal lines.
+        half = rect.height // 4
+        for dy in (-half + 1, 0, half - 1):
+            pygame.draw.line(screen, BADGE_TEXT_COLOR, (rect.centerx - half, rect.centery + dy),
+                             (rect.centerx + half, rect.centery + dy), 2)
+    else:
+        text = get_font(max(11, int(rect.height * 0.62))).render(label, True, BADGE_TEXT_COLOR)
+        screen.blit(text, (rect.centerx - text.get_width() // 2,
+                           rect.centery - text.get_height() // 2))
+
+
 def draw_keyboard(screen, kb, panel, keys):
     """Draws the keyboard (and the strip of the accents, if it is open).
     Returns the rectangles of the accents, so gui.py knows where they are."""
@@ -419,6 +458,10 @@ def draw_keyboard(screen, kb, panel, keys):
             label = (small_font if key in (SPACE, DONE) else font).render(text, True, TEXT_COLOR)
             screen.blit(label, (rect.centerx - label.get_width() // 2,
                                 rect.centery - label.get_height() // 2))
+
+        # The controller button that does the same job (for example "Y" on Space).
+        if key in BUTTON_BADGES:
+            draw_badge(screen, rect, BUTTON_BADGES[key])
 
         # The small mark: this key has accented letters (hold it to see them).
         if key in VARIANTS:
