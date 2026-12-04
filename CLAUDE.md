@@ -155,6 +155,8 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
   more than one action at once) are posted as the custom event `KEYBOARD_EVENT`.
 - Long press (`LONG_PRESS_MS = 500`) on a, e, i, o, u, c, n opens the accents strip; keys with
   accents have a small dot. Shift is one-shot.
+- Text sizes grow with the key height (`font_sizes()`, ratios `LETTER_SIZE_RATIO`, `WORD_SIZE_RATIO`,
+  `HINT_SIZE_RATIO`): on the ROG Ally (keys 79 px tall) letters 43 px, "Space"/"Done" 33 px, hints 21 px.
 - While it is open, the grid ends at the keyboard top and dialogs are centered above it.
 
 ## Known limitations and open questions

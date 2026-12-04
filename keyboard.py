@@ -24,6 +24,10 @@ MAX_UNIT = 110                 # maximum width of a normal key, in pixels (very 
 KEY_GAP = 8                    # empty space between two keys
 PANEL_PADDING = 14             # empty space between the keys and the border of the panel
 HINT_HEIGHT = 30               # height of the line with the controller commands
+# Text sizes, as a part of the key height (bigger number = bigger text).
+LETTER_SIZE_RATIO = 0.55       # letters, numbers and symbols
+WORD_SIZE_RATIO = 0.42         # the words "Space" and "Done"
+HINT_SIZE_RATIO = 0.27         # the line with the controller commands
 
 # Colors (the same family of colors used by gui.py).
 PANEL_COLOR = (24, 26, 36)
@@ -324,7 +328,21 @@ def popup_rects(kb, keys, screen_width):
 # Part 3: drawing
 # ============================================================
 
+# The text of the line with the controller commands (at the top of the keyboard).
+HINT_TEXT = ("A: type (hold for accents)   X: delete   Y: space   "
+             "LB/RB: move cursor   Start: done   B: close")
+
 _fonts = {}   # fonts already created, by size (creating a font is slow)
+
+
+def font_sizes(key_height):
+    """Returns the three text sizes (letters, words, hints) for keys of this height.
+    The text grows with the keys, so it stays readable on any screen,
+    but never gets smaller than a minimum."""
+    letters = max(16, int(key_height * LETTER_SIZE_RATIO))
+    words = max(14, int(key_height * WORD_SIZE_RATIO))
+    hint = max(17, min(24, int(key_height * HINT_SIZE_RATIO)))   # between 17 and 24
+    return letters, words, hint
 
 
 def get_font(size):
@@ -366,15 +384,14 @@ def draw_keyboard(screen, kb, panel, keys):
     pygame.draw.line(screen, PANEL_BORDER, panel.topleft, panel.topright, 2)
 
     # The line with the controller commands, at the top of the panel.
-    hint_font = get_font(17)
-    hint = hint_font.render("A: type (hold for accents)   X: delete   Y: space   "
-                            "LB/RB: move cursor   Start: done   B: close", True, HINT_COLOR)
+    any_key = next(iter(keys.values()))
+    letter_size, word_size, hint_size = font_sizes(any_key.height)
+    hint = get_font(hint_size).render(HINT_TEXT, True, HINT_COLOR)
     screen.blit(hint, (panel.centerx - hint.get_width() // 2,
                        panel.y + PANEL_PADDING + (HINT_HEIGHT - hint.get_height()) // 2 - 4))
 
-    any_key = next(iter(keys.values()))
-    font = get_font(max(14, int(any_key.height * 0.45)))
-    small_font = get_font(max(12, int(any_key.height * 0.3)))
+    font = get_font(letter_size)        # letters, numbers, symbols and accents
+    small_font = get_font(word_size)    # the words "Space" and "Done"
     press = kb["press"]
 
     for (row, col), rect in keys.items():

@@ -206,5 +206,31 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(osk.draw_keyboard(screen, kb, self.panel, self.keys)), 4)
 
 
+class TextSizeTests(unittest.TestCase):
+    def test_sizes_on_the_rog_ally_screen(self):
+        # Keys are 79 pixels tall on a 1920x1080 screen.
+        self.assertEqual(osk.font_sizes(79), (43, 33, 21))
+
+    def test_sizes_never_get_too_small(self):
+        letters, words, hint = osk.font_sizes(20)
+        self.assertGreaterEqual(letters, 16)
+        self.assertGreaterEqual(words, 14)
+        self.assertGreaterEqual(hint, 17)
+
+    def test_labels_fit_inside_their_keys(self):
+        pygame.init()
+        for width, height in ((1920, 1080), (1280, 780)):
+            panel, keys = osk.layout_keyboard(width, height)
+            letters, words, hint = osk.font_sizes(keys[(0, 0)].height)
+            for key, size in (("SPACE", words), ("DONE", words), ("m", letters)):
+                rect = keys[osk.find_key(key)]
+                text = osk.SPECIAL_LABELS.get(key, key)
+                label_width, label_height = osk.get_font(size).size(text)
+                self.assertLess(label_width, rect.width, key)
+                self.assertLessEqual(label_height, rect.height + 4, key)
+            # The line of the controller commands fits in the window.
+            self.assertLess(osk.get_font(hint).size(osk.HINT_TEXT)[0], width)
+
+
 if __name__ == "__main__":
     unittest.main()
