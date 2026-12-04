@@ -1,36 +1,179 @@
-# SgrA Game Launcher
+# CLAUDE.md — SgrA Game Launcher
 
-SgrA (short for Sagittarius A*, the black hole at the center of the Milky Way) is a game
-launcher that gathers games from different platforms (Steam, Xbox, Epic, etc.) in one place,
-the way a black hole pulls in celestial bodies. Always use the name "SgrA" in code and UI.
+This file gives Claude Code the context it needs to work on this project.
+Read it fully before making changes.
 
-## Target devices and platforms
-- Designed first of all for handheld PCs (ROG Ally and similar, Steam Deck).
-- Must also work on desktop with mouse and keyboard, and with touch screens.
-- Must run on both **Windows** and **Linux** (Steam Deck / SteamOS). Avoid Windows-only
-  code; when it's unavoidable, add a Linux path too (e.g. different Steam install folders).
-- Every UI feature must be usable with: controller, keyboard, mouse and touch.
+## Communication and code rules (important)
 
-## Tech stack
-- Python 3.15 (developed on Windows).
-- **pygame-ce** for the GUI (installed as `pygame-ce`, imported as `import pygame`).
-  Do not suggest installing the regular `pygame` package.
-- Data is saved in JSON files: `games.json`, `favorites.json`, custom tabs data.
+- The project owner (GCR) is a beginner programmer and writes to Claude in **Italian**.
+- **All code and all code comments must be in English.**
+- **Explanations to the owner must be in Italian**, simple and step by step.
+- Every part of the code must have **comments in English that explain its purpose**
+  (what it does and why it is useful), written so a beginner can follow.
+- Keep functions small and named clearly. Explain new concepts the first time they appear.
+- When a change is **confirmed to work** by the owner, always propose a **git commit
+  message in English** (short subject line + a few lines of body, see "Git" below).
+- Claude may ask the owner questions whenever a decision is theirs to make.
+- Small Italian spelling corrections in the owner's messages are welcome, but never
+  correct the code's English in a way that changes behaviour.
+
+## What the project is
+
+SgrA (from Sagittarius A, the black hole at the centre of the Milky Way) is a launcher
+that shows and starts games from several platforms in one place.
+
+- **Goal:** a single library for Steam, then Epic, GOG, EA/Ubisoft, Xbox/Game Pass, and
+  games added by hand (.exe).
+- **Main target:** handheld PCs such as the **ROG Ally** and similar devices. Every UI
+  decision must work with a small screen, touch, and a game controller.
+- **Also required:** keyboard and mouse on desktop.
+- **Platforms:** must run on **Windows** (current) and **Linux / Steam Deck** (planned).
+- **Licence:** open source, **GNU GPLv3**. Keep the licence header/notice consistent.
+- **Language of the code:** Python 3, graphics with **pygame-ce** (`import pygame`).
+
+## Current status (roadmap)
+
+Done so far:
+
+- Phase 0: Python, VS Code, Git repository, project name chosen.
+- Phase 1: reading installed Steam games (library folders, `appmanifest_*.acf`).
+- Phases 2–3: saving the game list to `games.json`; starting games with `steam://rungameid/<appid>`.
+- Phase 4: pygame window with a game grid, long names wrapped, controller and keyboard navigation,
+  touch (two taps launch a game: the first tap selects it).
+- Phase 6 (covers): vertical covers for every game, including recent games via Steam's local cache.
+- Phase 7 (organisation), done: search by name, favourites (`favorites.json`), favourites filter,
+  custom tabs (create, rename, delete, add/remove games, save to `tabs.json`), LB/RB to change tab,
+  text fields with key repeat and cursor movement, edit mode with a pencil button to reorder tabs
+  (arrows and drag with mouse or touch, with a lifting animation).
+
+Next work, in order:
+
+1. **On-screen keyboard** for search and tab names (needed for touch and controller on the ROG Ally).
+2. Layout for small screens (7 inch, 1920×1080).
+3. Steam Controller recognised as a real gamepad (today it works as keyboard).
+4. Phase 5 (style, UI, UX) — the current screen is intentionally plain.
+5. Phase 8: Epic Games, GOG, EA App / Ubisoft Connect, Xbox / Microsoft Store, manual `.exe` games.
+6. Phase 9: non-installed Steam games (Steam Web API, "Install" button).
+7. Phase 10: settings screen, fast start, packaging as `.exe`, test on ROG Ally, Smart App Control check.
+8. Linux / Steam Deck support (see "Known limitations").
+
+The roadmap is also kept as an interactive page in the owner's Claude project (not in this repo).
 
 ## Project structure
-- `main.py` – entry point.
-- `steam_scanner.py` – finds installed Steam games (and cover images from the local Steam cache).
-- `library_storage.py` – saves and loads the game library and user data.
-- `gui.py` – pygame interface: game grid, search, favorites, custom tabs, edit mode,
-  tab drag & drop, controller navigation (LB/RB switch tabs, X opens the side panel).
 
-## Current status and roadmap
-- Done: Steam scanning, launching games, covers, search, favorites, custom tabs
-  (create / rename / delete / reorder / drag with animation), text input with key repeat and cursor.
-- Next: on-screen keyboard.
-- Later: Epic Games and other platforms; recognizing the Steam Controller as a gamepad
-  (today it acts as a keyboard); UI/UX polish.
+| File | Purpose |
+|------|---------|
+| `main.py` | Starts the program; contains `launch_game()` used by the window. |
+| `steam_scanner.py` | Finds Steam, its library folders and installed games; starts Steam games. |
+| `library_storage.py` | Saves the game list to `games.json`. |
+| `covers.py` | Finds and downloads cover images (`get_cover_path`, `find_in_steam_cache`, `add_covers`). |
+| `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
+| `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
+| `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
+| `test.py` | Very first test script from Phase 0. May be obsolete. |
+| `.gitignore` | Must ignore `games.json`, `favorites.json`, `tabs.json`, `covers/`, `__pycache__/`. |
 
-## License
-This project is open source under the **GNU GPLv3** license. Any dependency or copied code
-must be compatible with GPLv3.
+Data files are written next to the scripts (`os.path.dirname(os.path.abspath(__file__))`).
+
+## Architecture notes
+
+### Main loop (`gui.py`, function `run()`)
+
+Every frame does, in order:
+
+1. **Read input** (`pygame.event.get()`): each event is turned into simple "intent" flags,
+   for example `direction`, `confirm`, `back`, `tab_change`, `click`, `right_click`, `edit_toggle`,
+   `typed`, `backspace`, `text_move`. Keyboard, mouse/touch and controller all produce the same flags.
+2. **Act on the flags**, respecting priority:
+   dialog (new / rename / delete) > tab menu > side panel "Add to tab" > normal use.
+3. **Draw** everything, and refill the rectangles used for clicks (`tile_rects`, `tab_rects`,
+   `star_rects`, `add_rects`, `edit_rect`, `arrow_rects`, `options_rect`, `new_tab_rect`).
+4. `clock.tick(60)`.
+
+Click and touch use the same rectangles, so a touch works wherever a click works.
+Touch arrives as a left mouse button event.
+
+### Tab numbering
+
+- `0` = "All", `1` = "Favorites", `2 ..` = custom tabs, last number = the "+" page
+  (`plus_index = 2 + len(custom_tabs)`).
+- The tab strip is drawn inside a clipped area (`tab_area`) and slides horizontally so the open tab stays visible.
+- Custom tab index in the list = tab number − 2.
+
+### Edit mode
+
+- Turned on/off by the pencil button, the `E` key or the View button on the controller.
+- Games are dimmed and cannot be used. Arrows (or Left/Right) move the open custom tab.
+- Drag: press a custom tab and move more than `DRAG_THRESHOLD` pixels. Drop with mouse/touch release.
+  Esc or "back" during the drag cancels it. The tab order is saved with `move_tab_to()` in `tabs.py`.
+- Important: `gui.py` uses `base_strip` (normal positions) and a per-frame `order` list to
+  show the dragged tab in its target slot. Keep that logic when changing the tab strip.
+
+### Controller mapping (Xbox layout)
+
+| Button | Action |
+|--------|--------|
+| A | Launch game / confirm |
+| B | Back / cancel |
+| X | Open side panel "Add to tab" for the selected game |
+| Y | Add/remove favourite |
+| LB / RB | Previous / next tab |
+| View | Edit mode |
+| Start | Tab options (rename / delete) for the open custom tab |
+
+The Steam Controller, outside Steam, sends keyboard events (lizard mode). It is not yet
+recognised as a gamepad.
+
+### Keyboard
+
+Arrows move, Enter launches, Esc goes back, `/` starts search, `F` favourite, `A` add-to-tab panel,
+`E` edit mode, Tab / Shift+Tab change tab, F2 rename, Delete removes a custom tab, F11 full screen.
+
+### Text input
+
+`pygame.key.set_repeat` is enabled only while a text field is open. `edit_text()` applies one
+editing action (typing, Backspace, Delete, cursor left/right/home/end) and returns the new text and cursor.
+
+## Known limitations and open questions
+
+- **Windows-only code today:** `steam_scanner.py` reads the Windows registry (`winreg`) and
+  `launch_steam_game` uses `os.startfile()`. Linux / Steam Deck needs a different Steam folder
+  search (for example `~/.local/share/Steam`) and a different way to start games (`xdg-open` or `subprocess`).
+  Keep Windows-only calls isolated so they can be replaced by platform checks.
+- **Windows Smart App Control** may block unsigned `.exe` files and some pygame-ce DLLs
+  (an error once appeared as "criterio di controllo dell'applicazione"). Updating pygame-ce and Windows fixed it.
+- The grid's text and layout are plain on purpose; the visual style is for Phase 5.
+- Covers are downloaded when the window starts; moving that to background work is on the roadmap.
+
+## Environment
+
+- Python 3.15, **pygame-ce 2.5.x** (install with `python -m pip install pygame-ce`; plain `pygame` did not install on the owner's machine).
+- Development machine: Windows. Repository is local Git, linked to GitHub.
+- The owner pushes to GitHub manually.
+
+## Testing
+
+- There is no automated test suite yet. Test the window by running `gui.py` (or the main entry point)
+  and checking keyboard, mouse, touch and controller behaviour.
+- When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
+- A headless test with a fake `pygame` module was used to check tab drag and reorder logic. It is not in this repo.
+
+## Git
+
+- Use small, focused commits, one per confirmed change.
+- Commit messages are in **English**: a short subject line (max ~70 characters), a blank line,
+  then a few lines explaining what changed and why.
+- Propose the commit message after the owner confirms that a change works. The owner commits it.
+- Never commit `games.json`, `favorites.json`, `tabs.json`, `covers/` or `__pycache__/`.
+
+Example:
+
+```
+Add drag-and-drop reordering for custom tabs
+
+Custom tabs can now be dragged with mouse or touch to change their order.
+A tab becomes a drag only after moving a few pixels, so a simple tap still
+opens it. Esc cancels the drag.
+
+Adds move_tab_to() in tabs.py to move a tab to any position.
+```
