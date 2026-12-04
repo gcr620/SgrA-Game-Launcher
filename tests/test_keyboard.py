@@ -1,0 +1,153 @@
+# ------------------------------------------------------------
+# tests/test_keyboard.py
+# Automatic checks for keyboard.py, the on-screen keyboard.
+# They run without opening a window (run: python -m unittest discover -s tests)
+# ------------------------------------------------------------
+
+import os
+import sys
+import unittest
+
+# "dummy" = pygame draws in memory only, no real window is opened.
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pygame
+import keyboard as osk   # "osk" = on-screen keyboard
+
+
+def press(kb, key, start=0, end=10):
+    """Presses and releases a key quickly (a short tap). Returns all the actions."""
+    row, col = osk.find_key(key)
+    actions = osk.begin_press(kb, row, col, start)
+    actions += osk.update(kb, end)
+    actions += osk.end_press(kb, end)
+    return actions
+
+
+class PressTests(unittest.TestCase):
+    def setUp(self):
+        self.kb = osk.new_keyboard()
+
+    def test_letter_types_itself(self):
+        self.assertEqual(press(self.kb, "q"), [("type", "q")])
+
+    def test_shift_gives_one_uppercase_letter(self):
+        self.assertEqual(press(self.kb, "SHIFT"), [])
+        self.assertTrue(self.kb["shift"])
+        self.assertEqual(press(self.kb, "a"), [("type", "A")])
+        self.assertFalse(self.kb["shift"])          # shift lasts for one letter only
+        self.assertEqual(press(self.kb, "a"), [("type", "a")])
+
+    def test_special_keys(self):
+        self.assertEqual(press(self.kb, "SPACE"), [("type", " ")])
+        self.assertEqual(press(self.kb, "DONE"), [("done",)])
+        self.assertEqual(press(self.kb, "LEFT"), [("move", "left")])
+        self.assertEqual(press(self.kb, "RIGHT"), [("move", "right")])
+
+    def test_numbers_and_symbols(self):
+        self.assertEqual(press(self.kb, "7"), [("type", "7")])
+        self.assertEqual(press(self.kb, "&"), [("type", "&")])
+
+
+class LongPressTests(unittest.TestCase):
+    def setUp(self):
+        self.kb = osk.new_keyboard()
+
+    def test_holding_e_opens_the_accents(self):
+        row, col = osk.find_key("e")
+        self.assertEqual(osk.begin_press(self.kb, row, col, 0), [])
+        self.assertEqual(osk.update(self.kb, 499), [])
+        self.assertIsNone(self.kb["popup"])
+        self.assertEqual(osk.update(self.kb, 500), [])
+        self.assertEqual(self.kb["popup"]["choices"], list("èéêë"))
+        # Releasing after the accents appeared must NOT type a plain "e".
+        self.assertEqual(osk.end_press(self.kb, 600), [])
+        osk.popup_move(self.kb, "right")
+        self.assertEqual(osk.popup_choose(self.kb), [("type", "é")])
+        self.assertIsNone(self.kb["popup"])
+
+    def test_accents_are_uppercase_with_shift(self):
+        press(self.kb, "SHIFT")
+        row, col = osk.find_key("e")
+        osk.begin_press(self.kb, row, col, 0)
+        osk.update(self.kb, 500)
+        self.assertEqual(self.kb["popup"]["choices"], list("ÈÉÊË"))
+        self.assertEqual(osk.popup_choose(self.kb, 1), [("type", "É")])
+        self.assertFalse(self.kb["shift"])
+
+    def test_holding_a_key_without_accents_types_it(self):
+        self.assertEqual(press(self.kb, "q", 0, 600), [("type", "q")])
+        self.assertIsNone(self.kb["popup"])
+
+    def test_close_popup_types_nothing(self):
+        row, col = osk.find_key("a")
+        osk.begin_press(self.kb, row, col, 0)
+        osk.update(self.kb, 500)
+        osk.end_press(self.kb, 600)
+        osk.close_popup(self.kb)
+        self.assertIsNone(self.kb["popup"])
+
+    def test_popup_move_stays_inside(self):
+        row, col = osk.find_key("c")    # only one variant: ç
+        osk.begin_press(self.kb, row, col, 0)
+        osk.update(self.kb, 500)
+        osk.popup_move(self.kb, "left")
+        osk.popup_move(self.kb, "right")
+        self.assertEqual(osk.popup_choose(self.kb), [("type", "ç")])
+
+
+class BackspaceRepeatTests(unittest.TestCase):
+    def test_backspace_repeats_while_held(self):
+        kb = osk.new_keyboard()
+        row, col = osk.find_key("BACKSPACE")
+        self.assertEqual(osk.begin_press(kb, row, col, 0), [("backspace",)])
+        self.assertEqual(osk.update(kb, 399), [])
+        self.assertEqual(osk.update(kb, 400), [("backspace",)])
+        self.assertEqual(osk.update(kb, 450), [("backspace",)])
+        self.assertEqual(osk.end_press(kb, 460), [])
+        self.assertEqual(osk.update(kb, 2000), [])     # released: no more deletes
+
+
+class FocusTests(unittest.TestCase):
+    def setUp(self):
+        self.kb = osk.new_keyboard()
+
+    def focus(self, key):
+        self.kb["row"], self.kb["col"] = osk.find_key(key)
+
+    def test_down_goes_to_the_nearest_key(self):
+        self.focus("0")
+        osk.move_focus(self.kb, "down")
+        self.assertEqual(osk.focused_key(self.kb), "o")
+        self.focus("BACKSPACE")
+        osk.move_focus(self.kb, "down")
+        self.assertEqual(osk.focused_key(self.kb), "p")
+        self.focus("SHIFT")
+        osk.move_focus(self.kb, "down")
+        self.assertEqual(osk.focused_key(self.kb), "SPACE")
+
+    def test_edges_stop_the_focus(self):
+        self.focus("1")
+        osk.move_focus(self.kb, "up")
+        self.assertEqual(osk.focused_key(self.kb), "1")
+        osk.move_focus(self.kb, "left")
+        self.assertEqual(osk.focused_key(self.kb), "1")
+        self.focus("DONE")
+        osk.move_focus(self.kb, "right")
+        osk.move_focus(self.kb, "down")
+        self.assertEqual(osk.focused_key(self.kb), "DONE")
+
+    def test_reset_clears_everything(self):
+        press(self.kb, "SHIFT")
+        row, col = osk.find_key("e")
+        osk.begin_press(self.kb, row, col, 0)
+        osk.update(self.kb, 500)
+        osk.reset(self.kb)
+        self.assertFalse(self.kb["shift"])
+        self.assertIsNone(self.kb["popup"])
+        self.assertIsNone(self.kb["press"])
+
+
+if __name__ == "__main__":
+    unittest.main()
