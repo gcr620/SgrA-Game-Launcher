@@ -20,6 +20,7 @@ LONG_PRESS_MS = 500            # hold a key this long (milliseconds) to see its 
 REPEAT_DELAY_MS = 400          # holding Backspace: it starts repeating after this time...
 REPEAT_EVERY_MS = 50           # ...and then deletes one letter every this many milliseconds
 KEYBOARD_HEIGHT_RATIO = 0.45   # the keyboard uses this part of the window height (45%)
+ANIMATION_MS = 150             # how long the keyboard takes to slide up when it appears
 MAX_UNIT = 110                 # maximum width of a normal key, in pixels (very wide windows)
 KEY_GAP = 8                    # empty space between two keys
 PANEL_PADDING = 14             # empty space between the keys and the border of the panel
@@ -273,6 +274,23 @@ def popup_choose(kb, index=None):
 def close_popup(kb):
     """Closes the strip of the accents without typing anything."""
     kb["popup"] = None
+
+
+def is_animating(elapsed_ms):
+    """True while the keyboard is still sliding up (elapsed_ms = time since it appeared).
+    During the animation the keyboard ignores every input, so a press made
+    while it moves cannot type a letter by mistake."""
+    return elapsed_ms < ANIMATION_MS
+
+
+def slide_offset(elapsed_ms, panel_height):
+    """How many pixels the keyboard is still below its place, elapsed_ms after it appeared.
+    It starts fully hidden below the window and ends in its place.
+    The movement is "ease-out": fast at the start, slower at the end, so it
+    feels quick and stops gently instead of hitting its place."""
+    progress = min(1.0, max(0.0, elapsed_ms / ANIMATION_MS))   # from 0 (start) to 1 (end)
+    remaining = (1 - progress) ** 3                            # the cube gives the soft stop
+    return round(panel_height * remaining)
 
 
 # ============================================================

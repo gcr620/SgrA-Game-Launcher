@@ -257,5 +257,28 @@ class ControllerHelpTests(unittest.TestCase):
                 self.assertLess(badge.centery, rect.centery, key)      # top half
 
 
+class SlideAnimationTests(unittest.TestCase):
+    def test_starts_hidden_below_and_ends_in_place(self):
+        self.assertEqual(osk.slide_offset(0, 400), 400)                    # fully below the window
+        self.assertEqual(osk.slide_offset(osk.ANIMATION_MS, 400), 0)       # in its place
+        self.assertEqual(osk.slide_offset(osk.ANIMATION_MS + 500, 400), 0)
+
+    def test_moves_fast_at_the_start_and_slows_down_at_the_end(self):
+        # Ease-out: at half of the time most of the way is already done.
+        self.assertLess(osk.slide_offset(osk.ANIMATION_MS // 2, 400), 100)
+
+    def test_always_goes_up_never_back(self):
+        offsets = [osk.slide_offset(ms, 400) for ms in range(0, osk.ANIMATION_MS + 1)]
+        self.assertEqual(offsets, sorted(offsets, reverse=True))
+
+    def test_animation_is_fast(self):
+        self.assertLessEqual(osk.ANIMATION_MS, 200)
+
+    def test_is_animating(self):
+        self.assertTrue(osk.is_animating(0))
+        self.assertTrue(osk.is_animating(osk.ANIMATION_MS - 1))
+        self.assertFalse(osk.is_animating(osk.ANIMATION_MS))
+
+
 if __name__ == "__main__":
     unittest.main()

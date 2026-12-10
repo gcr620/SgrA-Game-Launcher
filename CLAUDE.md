@@ -160,6 +160,9 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
   at the top only lists A and B, which have no key.
 - Text sizes grow with the key height (`font_sizes()`, ratios `LETTER_SIZE_RATIO`, `WORD_SIZE_RATIO`,
   `HINT_SIZE_RATIO`): on the ROG Ally (keys 79 px tall) letters 43 px, "Space"/"Done" 33 px, hints 21 px.
+- When it appears it slides up from the bottom in `ANIMATION_MS = 150` ms (ease-out,
+  `slide_offset()`). While it slides (`kb_animating`), every touch, click and controller input is
+  thrown away, so nothing is typed by mistake; the physical keyboard still works (it hides the OSK).
 - While it is open, the grid ends at the keyboard top and dialogs are centered above it.
 
 ## Known limitations and open questions

@@ -677,6 +677,8 @@ def run():
     kb_popup = []             # where the accented letters are (for touches)
     last_input = "mouse"      # the device used last: "keyboard", "mouse", "touch" or "pad"
     was_typing = False        # was a text field open in the previous frame?
+    kb_was_visible = False    # was the keyboard shown in the previous frame?
+    kb_shown_at = 0           # when the keyboard appeared (milliseconds), for its slide-up animation
     # A custom kind of event: the keyboard uses it to send actions that happen
     # with time (holding Backspace repeats it) or more than one at once.
     KEYBOARD_EVENT = pygame.event.custom_type()
@@ -907,6 +909,24 @@ def run():
             # buttons lose their normal meaning (A types instead of launching a game).
             if typing and kb_visible:
                 now = pygame.time.get_ticks()
+
+                # While the keyboard slides up it ignores EVERY touch, click and controller
+                # input (they are thrown away), so nothing can be typed or chosen by mistake.
+                # It is still sliding if it appeared in this frame, or less than
+                # ANIMATION_MS milliseconds ago.
+                kb_animating = (not kb_was_visible
+                                or osk.is_animating(now - kb_shown_at))
+                if kb_animating:
+                    click = right_click = release = None
+                    kb_actions = []
+                    if pad_input:
+                        pad_input = False
+                        pad_button = pad_release = None
+                        direction = None
+                        confirm = back = toggle_fav = open_panel = False
+                        edit_tab = edit_toggle = start_search = False
+                        tab_change = 0
+
                 if click is not None:
                     if kb["popup"] is not None:
                         # The strip of the accents is open: a touch picks an accent,
@@ -1341,6 +1361,10 @@ def run():
             kb_visible = False
             osk.reset(kb)
         was_typing = typing_now
+        # The keyboard has just appeared: its slide-up animation starts now.
+        if kb_visible and not kb_was_visible:
+            kb_shown_at = pygame.time.get_ticks()
+        kb_was_visible = kb_visible
         if kb_visible:
             # A key held down: Backspace repeats, a letter may open its accents.
             for action in osk.update(kb, pygame.time.get_ticks()):
@@ -1742,7 +1766,14 @@ def run():
 
         # The on-screen keyboard is drawn above everything else.
         if kb_visible:
-            kb_popup = osk.draw_keyboard(screen, kb, kb_panel, kb_keys)
+            # During the animation the keyboard is drawn lower, then it reaches its place.
+            offset = osk.slide_offset(pygame.time.get_ticks() - kb_shown_at, kb_panel.height)
+            if offset > 0:
+                moved_keys = {position: rect.move(0, offset) for position, rect in kb_keys.items()}
+                osk.draw_keyboard(screen, kb, kb_panel.move(0, offset), moved_keys)
+                kb_popup = []    # nothing can be touched while it moves
+            else:
+                kb_popup = osk.draw_keyboard(screen, kb, kb_panel, kb_keys)
         else:
             kb_popup = []
 
