@@ -42,7 +42,8 @@ Done so far:
 - Phases 2–3: saving the game list to `games.json`; starting games with `steam://rungameid/<appid>`.
 - Phase 4: pygame window with a game grid, long names wrapped, controller and keyboard navigation,
   touch (two taps launch a game: the first tap selects it).
-- Phase 6 (covers): vertical covers for every game, including recent games via Steam's local cache.
+- Phase 6 (covers): vertical covers for every game, including recent games via Steam's local cache;
+  missing covers downloaded in the background; info line with hours played and last played (in review).
 - Phase 7 (organisation), done: search by name, favourites (`favorites.json`), favourites filter,
   custom tabs (create, rename, delete, add/remove games, save to `tabs.json`), LB/RB to change tab,
   text fields with key repeat and cursor movement, edit mode with a pencil button to reorder tabs
@@ -59,7 +60,8 @@ Next work, in order:
 6. Phase 9: non-installed Steam games (Steam Web API, "Install" button).
 7. Phase 10: fast start, packaging as `.exe`, test on ROG Ally, Smart App Control check.
    Phase 11: options screen (`settings.json`): interface size, start full screen, show help bar,
-   controller vibration, on-screen keyboard options, download missing covers automatically.
+   controller vibration, on-screen keyboard options, download missing covers automatically,
+   show hours played / last played.
 8. Linux / Steam Deck support (see "Known limitations").
 
 The roadmap is also kept as an interactive page in the owner's Claude project (not in this repo).
@@ -72,6 +74,7 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `steam_scanner.py` | Finds Steam, its library folders and installed games; starts Steam games. |
 | `library_storage.py` | Saves the game list to `games.json`. |
 | `covers.py` | Covers: `find_local_cover` (our folder / Steam cache, no internet), `download_cover` (temp file + rename, `.none` marker), `add_covers` (local only, returns what to download), `CoverDownloader` (background thread). |
+| `play_stats.py` | Hours played / last played from Steam's `userdata/<user>/config/localconfig.vdf` (user from `loginusers.vdf` "MostRecent"); small VDF parser; `format_playtime`, `format_last_played`. |
 | `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
 | `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
 | `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
@@ -101,6 +104,13 @@ Data files are written next to the scripts (`os.path.dirname(os.path.abspath(__f
 - SgrA starts **full screen** (`open_window(True)`, desktop resolution); **F11** switches to a resizable
   window of `WINDOWED_RATIO` (80%) of the screen and back. `enable_dpi_awareness()` runs before
   `pygame.init()` on Windows so the Windows scale (e.g. 150%) does not blur the image.
+
+### Info line (hours played / last played)
+
+- Above the help bar (`INFO_BAR`), for the selected game only: name · hours played · last played.
+  Hidden in edit mode, on the "+" page and while the search box is in use or the keyboard is open.
+- Data from `play_stats.load_play_stats(steam_folder)` once at start. Steam writes it when a game or
+  Steam closes, so a game being played is updated later. Texts in English like the rest of the UI.
 
 ### Main loop (`gui.py`, function `run()`)
 
@@ -234,7 +244,7 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
   touch and controller behaviour: the automatic tests cannot check the real screen and devices.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
 - Automatic tests: `python -m unittest discover -s tests` (keyboard, `layout.py`, `fold_text`, `covers.py`
-  with a fake internet).
+  with a fake internet, `play_stats.py` with fake Steam files).
 - A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
   was used to check the on-screen keyboard, the responsive layout at the target resolutions and F11
   (and earlier the tab drag). It is not in this repo.

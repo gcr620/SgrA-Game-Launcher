@@ -16,6 +16,7 @@ from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
                   default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
 from main import launch_game
+from play_stats import load_play_stats, format_playtime, format_last_played
 from text_tools import fold_text
 import keyboard as osk   # the on-screen keyboard ("osk"), for touch and controller
 import layout            # makes every size grow with the window (see layout.py)
@@ -30,6 +31,7 @@ TILE_HEIGHT = 270
 GAP = 24                    # empty space between tiles
 TOP_BAR = 120               # height of the top area (title, search, tabs)
 BOTTOM_BAR = 40             # height of the bottom area (help text)
+INFO_BAR = 34               # height of the line with hours played / last played (above the help)
 TILE_PADDING = 12           # space between the tile border and its text
 OUTLINE_WIDTH = 4           # thickness of the border around the selected tile
 
@@ -668,7 +670,10 @@ def run():
 
     # Find the covers already on this computer (fast, no internet). The missing
     # ones are downloaded in the background once the window is open.
-    to_download = add_covers(games, find_steam_folder())
+    steam_folder = find_steam_folder()
+    to_download = add_covers(games, steam_folder)
+    # Hours played and last played date of every game, read from Steam's files.
+    play_stats = load_play_stats(steam_folder)
 
     favorites = load_favorites()   # the set of favorite games saved last time
     custom_tabs = load_tabs()      # the custom tabs saved last time
@@ -1799,7 +1804,7 @@ def run():
             # How many rows fit between the top bar and the bottom bar,
             # and which row to show first so that the selected tile is visible.
             # (when the on-screen keyboard is open, the games end where it begins)
-            grid_bottom = kb_panel.top if kb_visible else height - px(BOTTOM_BAR)
+            grid_bottom = kb_panel.top if kb_visible else height - px(BOTTOM_BAR) - px(INFO_BAR)
             available = grid_bottom - px(TOP_BAR)
             visible_rows = max(1, (available + px(GAP)) // (px(TILE_HEIGHT) + px(GAP)))
             selected_row = selected // columns
@@ -1880,6 +1885,26 @@ def run():
             dim_area(screen, pygame.Rect(0, px(TOP_BAR) - px(10), width,
                                          height - px(TOP_BAR) + px(10) - px(BOTTOM_BAR)))
 
+        # The info line of the selected game: its name, hours played and last played.
+        # Shown only when a game is really selected (not while using the search box).
+        show_info = (visible and not edit_mode and current_tab != plus_index
+                     and not (searching or search_focus or kb_visible))
+        if show_info:
+            game = games[visible[selected]]
+            stats = play_stats.get(game.get("appid"), {})
+            details = [format_playtime(stats.get("minutes", 0)),
+                       format_last_played(stats.get("last_played", 0))]
+            details_text = "   ·   ".join(part for part in details if part)
+            info_y = height - px(BOTTOM_BAR) - px(INFO_BAR)
+            details_label = hint_font.render("   ·   " + details_text, True, HINT_COLOR)
+            # The name gets the space that is left (shortened with "…" if needed).
+            name_space = width - 2 * px(GAP) - details_label.get_width()
+            name_label = hint_font.render(layout.fit_text(game["name"], hint_font, max(0, name_space)),
+                                          True, TEXT_COLOR)
+            text_y = info_y + (px(INFO_BAR) - name_label.get_height()) // 2
+            screen.blit(name_label, (px(GAP), text_y))
+            screen.blit(details_label, (px(GAP) + name_label.get_width(), text_y))
+
         # Help text at the bottom (a custom tab has a few extra commands).
         hint_text = ("Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
                      " | LB/RB/Tab: change tab | E/View: edit tabs | / or L3: search | Esc/B: back")
@@ -1936,7 +1961,7 @@ def run():
         if toast_text and pygame.time.get_ticks() < toast_until:
             toast = hint_font.render(toast_text, True, TEXT_COLOR)
             toast_rect = toast.get_rect().inflate(px(40), px(24))
-            toast_rect.midbottom = (width // 2, height - px(BOTTOM_BAR) - px(6))
+            toast_rect.midbottom = (width // 2, height - px(BOTTOM_BAR) - px(INFO_BAR) - px(6))
             pygame.draw.rect(screen, PANEL_COLOR, toast_rect, border_radius=px(14))
             pygame.draw.rect(screen, SELECTED_COLOR, toast_rect, width=px(2), border_radius=px(14))
             screen.blit(toast, (toast_rect.x + px(20), toast_rect.y + px(12)))
