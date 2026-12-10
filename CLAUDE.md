@@ -51,8 +51,9 @@ Done so far:
 Next work, in order:
 
 1. ~~On-screen keyboard~~ — done: see "On-screen keyboard" below.
-2. ~~Layout for small screens~~ — done (in review): see "Responsive layout" below.
-3. Steam Controller recognised as a real gamepad (today it works as keyboard).
+2. ~~Layout for small screens~~ — done: see "Responsive layout" below.
+3. ~~Steam Controller as a real gamepad~~ — done through Steam Input (no code change): see
+   "Steam Controller" below. Direct support without Steam waits for pygame-ce on SDL3.
 4. Phase 5 (style, UI, UX) — the current screen is intentionally plain.
 5. Phase 8: Epic Games, GOG, EA App / Ubisoft Connect, Xbox / Microsoft Store, manual `.exe` games.
 6. Phase 9: non-installed Steam games (Steam Web API, "Install" button).
@@ -155,8 +156,19 @@ New/Rename tab: Cancel). Done/Start in the search goes to the games (first resul
 While the search box is in use (typing or highlighted) no game is drawn as selected.
 Directions move the highlighted key.
 
-The Steam Controller, outside Steam, sends keyboard events (lizard mode). It is not yet
-recognised as a gamepad.
+### Steam Controller
+
+- Tested with the **Steam Controller (2026)**. pygame-ce 2.5 uses SDL 2.32, which cannot read it
+  directly (a probe found 0 controllers even with the SDL HIDAPI Steam hints): outside Steam it sends
+  keyboard/mouse events (Steam closed: arrows, Enter, Esc, clicks; Steam open: its desktop layout,
+  e.g. L1 = right click, which opened the "Add to tab" panel). SgrA cannot tell it is a controller.
+- **Solution in use:** start SgrA from Steam as a non-Steam game with Steam Input enabled (steps in
+  `README.md`). Steam then presents it as "Steam Controller" with the standard Xbox numbering
+  (A 0, B 1, X 2, Y 3, LB 4, RB 5, View 6, Start 7, L3 8, R3 9, triggers = axes 4 and 5): every
+  feature works with no code change, on-screen keyboard included (verified by the owner on the ROG Ally).
+- Direct support without Steam needs SDL3 (support for the 2026 controller was added there in
+  May 2026): revisit when pygame-ce moves to SDL3. The packaged `.exe` (Phase 10) will make adding
+  SgrA to Steam simpler.
 
 ### Keyboard
 
