@@ -9,4 +9,5 @@ covers/
 #favorites list
 favorites.json
 #tabs list
-tabs.json
+tabs.json#game details (Steam Store descriptions)
+details/
