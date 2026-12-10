@@ -6,6 +6,7 @@
 # ------------------------------------------------------------
 
 import math     # used to draw the favorite star
+import sys      # tells us on which system we run (Windows, Linux...)
 import pygame   # the library that draws the window and reads keyboard/mouse/controller
 
 # We reuse the code we already wrote in the other files.
@@ -23,7 +24,7 @@ from layout import px    # px(180) = 180 "reference" pixels turned into real pix
 # --- Settings: easy to change if you want a different look ---
 # All the sizes below are for the "reference" window of 1280x780 pixels: the code
 # always uses them through px(), so they grow or shrink with the real window.
-WINDOW_SIZE = (1280, 780)   # starting size of the window (width, height)
+WINDOWED_RATIO = 0.8        # F11 window: this part of the screen (80%); SgrA starts full screen
 TILE_WIDTH = 180            # size of each game tile (vertical, like a cover)
 TILE_HEIGHT = 270
 GAP = 24                    # empty space between tiles
@@ -622,6 +623,33 @@ def make_badge():
     return badge
 
 
+def enable_dpi_awareness():
+    """On Windows, tells the system that SgrA handles the screen scale by itself.
+    Without this, with the Windows scale at 150% (common on handhelds) Windows
+    would stretch SgrA's image and make it blurry. Elsewhere it does nothing."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)    # 2 = aware of every monitor
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()     # older versions of Windows
+        except (AttributeError, OSError):
+            pass                                          # not possible: keep going anyway
+
+
+def open_window(fullscreen):
+    """Opens the window of SgrA, full screen or as a normal window, and returns it.
+    Full screen uses the resolution of the screen ((0, 0) = "the desktop size").
+    The normal window is WINDOWED_RATIO of the screen and can be resized."""
+    if fullscreen:
+        return pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+    desktop_width, desktop_height = pygame.display.get_desktop_sizes()[0]
+    size = (int(desktop_width * WINDOWED_RATIO), int(desktop_height * WINDOWED_RATIO))
+    return pygame.display.set_mode(size, pygame.RESIZABLE)
+
+
 def run():
     """Opens the window and keeps it alive until the user closes it."""
     games = sorted(scan_steam_games(), key=lambda game: game["name"].lower())
@@ -633,8 +661,10 @@ def run():
     favorites = load_favorites()   # the set of favorite games saved last time
     custom_tabs = load_tabs()      # the custom tabs saved last time
 
+    enable_dpi_awareness()   # must happen before the window is opened
     pygame.init()  # starts pygame (and its controller support)
-    screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
+    fullscreen = True        # SgrA starts full screen, like a console (F11 switches)
+    screen = open_window(fullscreen)
     pygame.display.set_caption("SgrA")
 
     # The covers are loaded ONCE at their original size: when the window changes
@@ -728,6 +758,8 @@ def run():
             title = title_font.render("SgrA", True, TEXT_COLOR)
             search_rect = pygame.Rect(px(GAP) + title.get_width() + px(40), px(BAR_Y),
                                       px(SEARCH_WIDTH), px(BAR_HEIGHT))
+            # The on-screen keyboard prepares its fonts now, so it opens smoothly.
+            osk.warm_up(width, height)
 
         columns = max(1, (width - px(GAP)) // (px(TILE_WIDTH) + px(GAP)))
 
@@ -821,7 +853,10 @@ def run():
                     if event.key == pygame.K_ESCAPE:
                         back = True
                     elif event.key == pygame.K_F11:
-                        pygame.display.toggle_fullscreen()
+                        # Full screen <-> window. The new size changes the scale,
+                        # so the next frame prepares everything again for it.
+                        fullscreen = not fullscreen
+                        screen = open_window(fullscreen)
                     elif event.key == pygame.K_F2:
                         rename_key = True
                     elif event.key == pygame.K_DELETE:

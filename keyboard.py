@@ -21,14 +21,15 @@ REPEAT_DELAY_MS = 400          # holding Backspace: it starts repeating after th
 REPEAT_EVERY_MS = 50           # ...and then deletes one letter every this many milliseconds
 KEYBOARD_HEIGHT_RATIO = 0.45   # the keyboard uses this part of the window height (45%)
 ANIMATION_MS = 150             # how long the keyboard takes to slide up when it appears
-MAX_UNIT = 110                 # maximum width of a normal key, in pixels (very wide windows)
+MAX_UNIT = 110                 # maximum width of a normal key (very wide windows), at the reference size
+REFERENCE_HEIGHT = 780         # the sizes in pixels above are for a window this tall; they grow with it
 KEY_GAP = 8                    # empty space between two keys
 PANEL_PADDING = 14             # empty space between the keys and the border of the panel
 HINT_HEIGHT = 30               # height of the line with the controller commands
 # Text sizes, as a part of the key height (bigger number = bigger text).
-LETTER_SIZE_RATIO = 0.55       # letters, numbers and symbols
-WORD_SIZE_RATIO = 0.42         # the words "Space" and "Done"
-HINT_SIZE_RATIO = 0.27         # the line with the controller commands
+LETTER_SIZE_RATIO = 0.60       # letters, numbers and symbols
+WORD_SIZE_RATIO = 0.46         # the words "Space" and "Done"
+HINT_SIZE_RATIO = 0.30         # the line with the controller commands
 
 # Colors (the same family of colors used by gui.py).
 PANEL_COLOR = (24, 26, 36)
@@ -334,26 +335,32 @@ def layout_keyboard(width, height):
     panel_height = int(height * KEYBOARD_HEIGHT_RATIO)
     panel = pygame.Rect(0, height - panel_height, width, panel_height)
 
+    # Spaces and the maximum key width grow with the window too, so 720p and
+    # 1080p show the same keyboard, only sharper (like the rest of SgrA).
+    grow = height / REFERENCE_HEIGHT
+    padding = round(PANEL_PADDING * grow)
+    gap = max(2, round(KEY_GAP * grow))
+
     # The keys use the panel minus the border space and the line of the hints.
-    top = panel.y + PANEL_PADDING + HINT_HEIGHT
-    area_height = panel.bottom - PANEL_PADDING - top
-    row_height = (area_height - (len(ROWS) - 1) * KEY_GAP) // len(ROWS)
+    top = panel.y + padding + round(HINT_HEIGHT * grow)
+    area_height = panel.bottom - padding - top
+    row_height = (area_height - (len(ROWS) - 1) * gap) // len(ROWS)
 
     # The widest row is 12 units: one unit is the width of a normal key.
     widest = max(sum(KEY_UNITS.get(key, 1) for key in row) for row in ROWS)
-    unit = min(MAX_UNIT, (width - 2 * PANEL_PADDING) / widest)
+    unit = min(MAX_UNIT * grow, (width - 2 * padding) / widest)
 
     keys = {}
     for row_number, row in enumerate(ROWS):
         total = sum(KEY_UNITS.get(key, 1) for key in row)
         left = panel.centerx - total * unit / 2     # every row is centered
-        y = top + row_number * (row_height + KEY_GAP)
+        y = top + row_number * (row_height + gap)
         start = 0
         for col, key in enumerate(row):
             units = KEY_UNITS.get(key, 1)
             # The gap is taken from the right side of each key, so keys never touch.
             keys[(row_number, col)] = pygame.Rect(round(left + start * unit), y,
-                                                  round(units * unit) - KEY_GAP, row_height)
+                                                  round(units * unit) - gap, row_height)
             start += units
     return panel, keys
 
@@ -463,6 +470,14 @@ def draw_badge(screen, key_rect, label):
                            rect.centery - text.get_height() // 2))
 
 
+def warm_up(width, height):
+    """Prepares in advance the fonts the keyboard needs for a window of this size,
+    by drawing it once on an invisible image. Creating fonts is slow: doing it
+    before the keyboard opens keeps its slide-up animation smooth."""
+    panel, keys = layout_keyboard(width, height)
+    draw_keyboard(pygame.Surface((width, height)), new_keyboard(), panel, keys)
+
+
 def draw_keyboard(screen, kb, panel, keys):
     """Draws the keyboard (and the strip of the accents, if it is open).
     Returns the rectangles of the accents, so gui.py knows where they are."""
@@ -473,8 +488,10 @@ def draw_keyboard(screen, kb, panel, keys):
     any_key = next(iter(keys.values()))
     letter_size, word_size, hint_size = font_sizes(any_key.height)
     hint = get_font(hint_size).render(HINT_TEXT, True, HINT_COLOR)
+    # It is centered in the space between the top of the panel and the first row of keys.
+    first_row_top = keys[(0, 0)].top
     screen.blit(hint, (panel.centerx - hint.get_width() // 2,
-                       panel.y + PANEL_PADDING + (HINT_HEIGHT - hint.get_height()) // 2 - 4))
+                       panel.y + (first_row_top - panel.y - hint.get_height()) // 2))
 
     font = get_font(letter_size)        # letters, numbers, symbols and accents
     small_font = get_font(word_size)    # the words "Space" and "Done"
