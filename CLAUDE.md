@@ -193,8 +193,8 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 
 ## Testing
 
-- There is no automated test suite yet. Test the window by running `gui.py` (or the main entry point)
-  and checking keyboard, mouse, touch and controller behaviour.
+- Test the window by running `gui.py` (or the main entry point) and checking keyboard, mouse,
+  touch and controller behaviour: the automatic tests cannot check the real screen and devices.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
 - Automatic tests: `python -m unittest discover -s tests` (keyboard logic, layout, `fold_text`).
 - A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
