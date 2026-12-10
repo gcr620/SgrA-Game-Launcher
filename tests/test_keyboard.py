@@ -208,8 +208,10 @@ class LayoutTests(unittest.TestCase):
 
 class TextSizeTests(unittest.TestCase):
     def test_sizes_on_the_rog_ally_screen(self):
-        # Keys are 79 pixels tall on a 1920x1080 screen.
-        self.assertEqual(osk.font_sizes(79), (43, 33, 21))
+        # Keys are 72 pixels tall on a 1920x1080 screen: the sizes approved on the Ally.
+        panel, keys = osk.layout_keyboard(1920, 1080)
+        self.assertEqual(keys[(0, 0)].height, 72)
+        self.assertEqual(osk.font_sizes(72), (43, 33, 21))
 
     def test_sizes_never_get_too_small(self):
         letters, words, hint = osk.font_sizes(20)
@@ -311,6 +313,32 @@ class CloseAnimationTests(unittest.TestCase):
             self.assertLessEqual(abs(osk.closing_offset(found, 400) - offset), 2)
         self.assertEqual(osk.closing_elapsed_for_offset(0, 400), 0)
         self.assertEqual(osk.closing_elapsed_for_offset(400, 400), osk.ANIMATION_MS)
+
+
+class SameLookOnEveryResolutionTests(unittest.TestCase):
+    def test_keys_have_the_same_proportions_at_720p_and_1080p(self):
+        # The same 16:9 screen at two resolutions must show the same keyboard,
+        # only bigger: the key width compared to the screen height stays the same.
+        small_panel, small_keys = osk.layout_keyboard(1280, 720)
+        big_panel, big_keys = osk.layout_keyboard(1920, 1080)
+        position = osk.find_key("g")
+        small_ratio = small_keys[position].width / 720
+        big_ratio = big_keys[position].width / 1080
+        self.assertAlmostEqual(small_ratio, big_ratio, places=2)
+
+
+class WarmUpTests(unittest.TestCase):
+    def test_warm_up_creates_the_fonts_in_advance(self):
+        # Creating fonts is slow: warm_up() creates them before the keyboard is
+        # opened, so its animation does not stutter the first time.
+        pygame.init()
+        osk._fonts.clear()
+        osk.warm_up(1920, 1200)
+        count = len(osk._fonts)
+        self.assertGreater(count, 0)
+        panel, keys = osk.layout_keyboard(1920, 1200)
+        osk.draw_keyboard(pygame.Surface((1920, 1200)), osk.new_keyboard(), panel, keys)
+        self.assertEqual(len(osk._fonts), count)     # drawing needed no new font
 
 
 if __name__ == "__main__":
