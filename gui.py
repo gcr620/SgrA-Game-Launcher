@@ -17,8 +17,12 @@ from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete
 from main import launch_game
 from text_tools import fold_text
 import keyboard as osk   # the on-screen keyboard ("osk"), for touch and controller
+import layout            # makes every size grow with the window (see layout.py)
+from layout import px    # px(180) = 180 "reference" pixels turned into real pixels
 
 # --- Settings: easy to change if you want a different look ---
+# All the sizes below are for the "reference" window of 1280x780 pixels: the code
+# always uses them through px(), so they grow or shrink with the real window.
 WINDOW_SIZE = (1280, 780)   # starting size of the window (width, height)
 TILE_WIDTH = 180            # size of each game tile (vertical, like a cover)
 TILE_HEIGHT = 270
@@ -139,30 +143,37 @@ def move_selection(selected, direction, columns, total):
     return max(0, min(new_index, total - 1))
 
 
-def load_cover_image(path):
-    """Loads a cover file and resizes it to fit the tile.
+def load_cover_original(path):
+    """Loads a cover file at its original size, or returns None if there is no
+    usable image. The original is kept in memory, so the cover can be resized
+    again (sharp) every time the window changes size."""
+    if path is None:
+        return None
+    try:
+        # convert() prepares the image so that it is drawn faster.
+        return pygame.image.load(path).convert()
+    except pygame.error:
+        return None  # the file is damaged or not an image
+
+
+def fit_cover(image):
+    """Resizes an original cover to the tile size of the current window.
     Returns two things: the image and its "mode".
       mode "full": a vertical cover that fills the whole tile
       mode "top":  a wide image placed at the top of the tile (the name goes below)
-    If there is no usable image, it returns (None, None)."""
-    if path is None:
+    If there is no image, it returns (None, None)."""
+    if image is None:
         return None, None
-
-    try:
-        # convert() prepares the image so that it is drawn faster.
-        image = pygame.image.load(path).convert()
-    except pygame.error:
-        return None, None  # the file is damaged or not an image
 
     width, height = image.get_size()
 
     if height > width:
         # Vertical image: stretch it to the size of the tile.
-        return pygame.transform.smoothscale(image, (TILE_WIDTH, TILE_HEIGHT)), "full"
+        return pygame.transform.smoothscale(image, (px(TILE_WIDTH), px(TILE_HEIGHT))), "full"
 
     # Wide image: same width as the tile, height in proportion.
-    new_height = int(height * TILE_WIDTH / width)
-    return pygame.transform.smoothscale(image, (TILE_WIDTH, new_height)), "top"
+    new_height = int(height * px(TILE_WIDTH) / width)
+    return pygame.transform.smoothscale(image, (px(TILE_WIDTH), new_height)), "top"
 
 
 def get_allowed_keys(current_tab, favorites, custom_tabs):
@@ -212,16 +223,16 @@ def draw_star(surface, center, radius, filled):
     if filled:
         pygame.draw.polygon(surface, STAR_COLOR, points)
     else:
-        pygame.draw.polygon(surface, (230, 230, 240), points, width=2)
+        pygame.draw.polygon(surface, (230, 230, 240), points, width=px(2))
 
 
 def draw_plus(surface, center, size, color):
     """Draws a "+" sign made of two lines, one horizontal and one vertical."""
     half = size // 2
     pygame.draw.line(surface, color, (center[0] - half, center[1]),
-                     (center[0] + half, center[1]), 3)
+                     (center[0] + half, center[1]), px(3))
     pygame.draw.line(surface, color, (center[0], center[1] - half),
-                     (center[0], center[1] + half), 3)
+                     (center[0], center[1] + half), px(3))
 
 
 def draw_pencil(surface, center, size, color):
@@ -248,7 +259,7 @@ def draw_check(surface, center, size, color):
     pygame.draw.lines(surface, color, False,
                       [(center[0] - half * 0.8, center[1]),
                        (center[0] - half * 0.2, center[1] + half * 0.6),
-                       (center[0] + half * 0.8, center[1] - half * 0.6)], 3)
+                       (center[0] + half * 0.8, center[1] - half * 0.6)], px(3))
 
 
 def draw_arrow(surface, center, size, direction, color):
@@ -280,14 +291,14 @@ def layout_tab_strip(labels, font, current_tab, edit_mode):
     x = 0
     for number, label in enumerate(labels):
         if number == len(labels) - 1:
-            width = 44                                   # the "+" button
+            width = px(44)                               # the "+" button
         else:
-            width = max(70, font.size(label)[0] + 32)    # name + some space around it
+            width = max(px(70), font.size(label)[0] + px(32))   # name + some space around it
             # The open custom tab gets extra space.
             if number == current_tab and number >= 2:
-                width += 2 * ARROW_WIDTH if edit_mode else OPTIONS_WIDTH
-        rects.append(pygame.Rect(x, BAR_Y, width, BAR_HEIGHT))
-        x += width + 8
+                width += 2 * px(ARROW_WIDTH) if edit_mode else px(OPTIONS_WIDTH)
+        rects.append(pygame.Rect(x, px(BAR_Y), width, px(BAR_HEIGHT)))
+        x += width + px(8)
     return rects
 
 
@@ -391,61 +402,61 @@ def draw_panel(screen, fonts, game, custom_tabs, selected_row):
     width, height = screen.get_size()
     dim_screen(screen)
 
-    panel_rect = pygame.Rect(width - PANEL_WIDTH, 0, PANEL_WIDTH, height)
+    panel_rect = pygame.Rect(width - px(PANEL_WIDTH), 0, px(PANEL_WIDTH), height)
     pygame.draw.rect(screen, PANEL_COLOR, panel_rect)
-    pygame.draw.line(screen, BOX_BORDER, panel_rect.topleft, panel_rect.bottomleft, 2)
+    pygame.draw.line(screen, BOX_BORDER, panel_rect.topleft, panel_rect.bottomleft, px(2))
 
-    x = panel_rect.x + 24
+    x = panel_rect.x + px(24)
 
     # Title and name of the game.
     title = fonts["names"][0].render("Add to tab", True, TEXT_COLOR)
-    screen.blit(title, (x, 24))
-    font, lines = choose_layout(game["name"], fonts["names"], PANEL_WIDTH - 48, 60)
+    screen.blit(title, (x, px(24)))
+    font, lines = choose_layout(game["name"], fonts["names"], px(PANEL_WIDTH) - px(48), px(60))
     for number, line in enumerate(lines):
         label = font.render(line, True, HINT_COLOR)
-        screen.blit(label, (x, 66 + number * font.get_linesize()))
+        screen.blit(label, (x, px(66) + number * font.get_linesize()))
 
     if not custom_tabs:
         note = fonts["small"].render("You have no custom tabs yet.", True, HINT_COLOR)
-        screen.blit(note, (x, 128))
+        screen.blit(note, (x, px(128)))
 
     # The rows: one for each custom tab, plus the last one "New tab".
     key = game_key(game)
-    rows_top = 160
+    rows_top = px(160)
     rows_count = len(custom_tabs) + 1
-    max_rows = max(1, (height - rows_top - 70) // PANEL_ROW_HEIGHT)
+    max_rows = max(1, (height - rows_top - px(70)) // px(PANEL_ROW_HEIGHT))
     first_row = max(0, selected_row - max_rows + 1)   # simple scrolling
 
     row_rects = {}
     for row in range(first_row, min(rows_count, first_row + max_rows)):
-        rect = pygame.Rect(panel_rect.x + 16, rows_top + (row - first_row) * PANEL_ROW_HEIGHT,
-                           PANEL_WIDTH - 32, PANEL_ROW_HEIGHT - 6)
+        rect = pygame.Rect(panel_rect.x + px(16), rows_top + (row - first_row) * px(PANEL_ROW_HEIGHT),
+                           px(PANEL_WIDTH) - px(32), px(PANEL_ROW_HEIGHT) - px(6))
         row_rects[row] = rect
 
         color = SELECTED_COLOR if row == selected_row else TILE_COLOR
-        pygame.draw.rect(screen, color, rect, border_radius=10)
+        pygame.draw.rect(screen, color, rect, border_radius=px(10))
 
         if row < len(custom_tabs):
             # A square box with a check mark if the game is already in this tab.
-            box = pygame.Rect(rect.x + 14, rect.centery - 11, 22, 22)
-            pygame.draw.rect(screen, TEXT_COLOR, box, width=2, border_radius=4)
+            box = pygame.Rect(rect.x + px(14), rect.centery - px(11), px(22), px(22))
+            pygame.draw.rect(screen, TEXT_COLOR, box, width=px(2), border_radius=px(4))
             if key in custom_tabs[row]["games"]:
                 pygame.draw.lines(screen, CHECK_COLOR, False,
-                                  [(box.x + 4, box.y + 11), (box.x + 9, box.y + 17),
-                                   (box.x + 18, box.y + 5)], 3)
+                                  [(box.x + px(4), box.y + px(11)), (box.x + px(9), box.y + px(17)),
+                                   (box.x + px(18), box.y + px(5))], px(3))
             text = custom_tabs[row]["name"]
         else:
-            draw_plus(screen, (rect.x + 25, rect.centery), 14, TEXT_COLOR)
+            draw_plus(screen, (rect.x + px(25), rect.centery), px(14), TEXT_COLOR)
             text = "New tab"
 
         label = fonts["text"].render(text, True, TEXT_COLOR)
-        screen.blit(label, (rect.x + 52, rect.centery - label.get_height() // 2))
+        screen.blit(label, (rect.x + px(52), rect.centery - label.get_height() // 2))
 
     # Help text at the bottom of the panel.
     help_1 = fonts["small"].render("Enter / A: add or remove", True, HINT_COLOR)
     help_2 = fonts["small"].render("B / X / Esc: close", True, HINT_COLOR)
-    screen.blit(help_1, (x, height - 62))
-    screen.blit(help_2, (x, height - 38))
+    screen.blit(help_1, (x, height - px(62)))
+    screen.blit(help_2, (x, height - px(38)))
 
     return panel_rect, row_rects
 
@@ -456,28 +467,28 @@ def draw_tab_menu(screen, fonts, tab_name, selected_row):
     width, height = screen.get_size()
     dim_screen(screen)
 
-    box = pygame.Rect(0, 0, 380, 250)
+    box = pygame.Rect(0, 0, px(380), px(250))
     box.center = (width // 2, height // 2)
-    pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=16)
-    pygame.draw.rect(screen, BOX_BORDER, box, width=2, border_radius=16)
+    pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=px(16))
+    pygame.draw.rect(screen, BOX_BORDER, box, width=px(2), border_radius=px(16))
 
     title = fonts["names"][0].render(tab_name, True, TEXT_COLOR)
-    screen.blit(title, (box.x + 28, box.y + 22))
+    screen.blit(title, (box.x + px(28), box.y + px(22)))
     subtitle = fonts["small"].render("Tab options", True, HINT_COLOR)
-    screen.blit(subtitle, (box.x + 28, box.y + 62))
+    screen.blit(subtitle, (box.x + px(28), box.y + px(62)))
 
     row_rects = {}
     for row, text in enumerate(("Rename", "Delete")):
-        rect = pygame.Rect(box.x + 20, box.y + 96 + row * PANEL_ROW_HEIGHT,
-                           box.width - 40, PANEL_ROW_HEIGHT - 6)
+        rect = pygame.Rect(box.x + px(20), box.y + px(96) + row * px(PANEL_ROW_HEIGHT),
+                           box.width - px(40), px(PANEL_ROW_HEIGHT) - px(6))
         row_rects[row] = rect
         color = SELECTED_COLOR if row == selected_row else TILE_COLOR
-        pygame.draw.rect(screen, color, rect, border_radius=10)
+        pygame.draw.rect(screen, color, rect, border_radius=px(10))
         label = fonts["text"].render(text, True, TEXT_COLOR)
-        screen.blit(label, (rect.x + 18, rect.centery - label.get_height() // 2))
+        screen.blit(label, (rect.x + px(18), rect.centery - label.get_height() // 2))
 
     help_text = fonts["small"].render("Enter / A: choose   B / Esc: close", True, HINT_COLOR)
-    screen.blit(help_text, (box.x + 28, box.bottom - 34))
+    screen.blit(help_text, (box.x + px(28), box.bottom - px(34)))
 
     return box, row_rects
 
@@ -493,43 +504,43 @@ def draw_dialog(screen, fonts, dialog, area=None):
         area = screen.get_rect()
 
     kind = dialog["kind"]
-    box = pygame.Rect(0, 0, 520, 250 if kind == "delete" else 280)
+    box = pygame.Rect(0, 0, px(520), px(250) if kind == "delete" else px(280))
     box.center = area.center
-    pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=16)
-    pygame.draw.rect(screen, BOX_BORDER, box, width=2, border_radius=16)
+    pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=px(16))
+    pygame.draw.rect(screen, BOX_BORDER, box, width=px(2), border_radius=px(16))
 
     # The two buttons are at the bottom of the window.
-    main_rect = pygame.Rect(box.x + 28, box.bottom - 66, 220, 44)
-    cancel_rect = pygame.Rect(box.right - 28 - 220, box.bottom - 66, 220, 44)
+    main_rect = pygame.Rect(box.x + px(28), box.bottom - px(66), px(220), px(44))
+    cancel_rect = pygame.Rect(box.right - px(28) - px(220), box.bottom - px(66), px(220), px(44))
 
     if kind == "delete":
         title = fonts["names"][0].render("Delete tab?", True, TEXT_COLOR)
-        screen.blit(title, (box.x + 28, box.y + 22))
+        screen.blit(title, (box.x + px(28), box.y + px(22)))
         line_1 = fonts["text"].render('Delete the tab "' + dialog["tab_name"] + '"?',
                                       True, TEXT_COLOR)
-        screen.blit(line_1, (box.x + 28, box.y + 72))
+        screen.blit(line_1, (box.x + px(28), box.y + px(72)))
         line_2 = fonts["small"].render("Your games are not deleted: only the tab.",
                                        True, HINT_COLOR)
-        screen.blit(line_2, (box.x + 28, box.y + 108))
+        screen.blit(line_2, (box.x + px(28), box.y + px(108)))
         line_3 = fonts["small"].render("Left / Right: choose   Enter / A: confirm",
                                        True, HINT_COLOR)
-        screen.blit(line_3, (box.x + 28, box.y + 132))
+        screen.blit(line_3, (box.x + px(28), box.y + px(132)))
 
         buttons = ((main_rect, "Delete", DANGER_COLOR, 0),
                    (cancel_rect, "Cancel", TILE_COLOR, 1))
     else:
         title_text = "New tab" if kind == "new" else "Rename tab"
         title = fonts["names"][0].render(title_text, True, TEXT_COLOR)
-        screen.blit(title, (box.x + 28, box.y + 22))
+        screen.blit(title, (box.x + px(28), box.y + px(22)))
         label = fonts["small"].render("Name your tab:", True, HINT_COLOR)
-        screen.blit(label, (box.x + 28, box.y + 68))
+        screen.blit(label, (box.x + px(28), box.y + px(68)))
 
         # The field where the name appears.
-        field = pygame.Rect(box.x + 28, box.y + 96, box.width - 56, 46)
-        pygame.draw.rect(screen, BOX_COLOR, field, border_radius=10)
-        pygame.draw.rect(screen, SELECTED_COLOR, field, width=2, border_radius=10)
+        field = pygame.Rect(box.x + px(28), box.y + px(96), box.width - px(56), px(46))
+        pygame.draw.rect(screen, BOX_COLOR, field, border_radius=px(10))
+        pygame.draw.rect(screen, SELECTED_COLOR, field, width=px(2), border_radius=px(10))
 
-        text_x = field.x + 14
+        text_x = field.x + px(14)
         text = fonts["text"].render(dialog["text"], True, TEXT_COLOR)
         screen.blit(text, (text_x, field.centery - text.get_height() // 2))
 
@@ -537,13 +548,13 @@ def draw_dialog(screen, fonts, dialog, area=None):
         # the letters that come before it.
         if (pygame.time.get_ticks() // 500) % 2 == 0:
             caret_x = text_x + fonts["text"].size(dialog["text"][:dialog["cursor"]])[0]
-            pygame.draw.line(screen, TEXT_COLOR, (caret_x, field.y + 10),
-                             (caret_x, field.bottom - 10), 2)
+            pygame.draw.line(screen, TEXT_COLOR, (caret_x, field.y + px(10)),
+                             (caret_x, field.bottom - px(10)), px(2))
 
         # The error message, if there is one.
         if dialog["error"]:
             error = fonts["small"].render(dialog["error"], True, ERROR_COLOR)
-            screen.blit(error, (box.x + 28, box.y + 152))
+            screen.blit(error, (box.x + px(28), box.y + px(152)))
 
         # With the on-screen keyboard (controller or touch) Start confirms, because
         # A types the highlighted key. Without it, Enter confirms.
@@ -555,15 +566,60 @@ def draw_dialog(screen, fonts, dialog, area=None):
                    (cancel_rect, "Cancel (" + cancel_key + ")", TILE_COLOR, -1))
 
     for rect, button_text, color, focus_number in buttons:
-        pygame.draw.rect(screen, color, rect, border_radius=10)
+        pygame.draw.rect(screen, color, rect, border_radius=px(10))
         button_label = fonts["text"].render(button_text, True, TEXT_COLOR)
         screen.blit(button_label, (rect.centerx - button_label.get_width() // 2,
                                    rect.centery - button_label.get_height() // 2))
         # In the "delete" window, the selected button gets a white border.
         if kind == "delete" and dialog["focus"] == focus_number:
-            pygame.draw.rect(screen, TEXT_COLOR, rect.inflate(8, 8), width=3, border_radius=12)
+            pygame.draw.rect(screen, TEXT_COLOR, rect.inflate(px(8), px(8)), width=px(3),
+                             border_radius=px(12))
 
     return {"box": box, "main": main_rect, "cancel": cancel_rect}
+
+
+def make_fonts():
+    """Creates the fonts for the current scale, kept together in a "dictionary".
+    Called again every time the scale changes (the fonts must grow with the window)."""
+    return {
+        "title": layout.font(44, bold=True),
+        "text": layout.font(20),
+        "small": layout.font(18),
+        "names": [layout.font(size) for size in NAME_FONT_SIZES],
+    }
+
+
+def make_tiles(games, originals, fonts):
+    """Prepares how every tile will be drawn at the current scale: its image, and
+    the name (font and lines) if the tile needs it. Done once per scale, never at
+    every frame, so the window stays fast."""
+    text_width = px(TILE_WIDTH) - 2 * px(TILE_PADDING)
+    tiles = []
+    for game, original in zip(games, originals):
+        image, mode = fit_cover(original)
+
+        if mode == "full":
+            # The cover already shows the title: no name to write.
+            area_top = 0
+            name_layout = None
+        else:
+            # No image: the name uses the whole tile.
+            # Wide image: the name uses the space below the image.
+            area_top = image.get_height() if mode == "top" else 0
+            area_height = px(TILE_HEIGHT) - area_top - 2 * px(TILE_PADDING)
+            name_layout = choose_layout(game["name"], fonts["names"], text_width, area_height)
+
+        tiles.append({"image": image, "area_top": area_top, "layout": name_layout})
+    return tiles
+
+
+def make_badge():
+    """A dark semi-transparent circle, drawn behind the star and the "+" to make
+    them readable on top of any cover. SRCALPHA means "this image can be transparent"."""
+    size = px(BADGE_SIZE)
+    badge = pygame.Surface((size, size), pygame.SRCALPHA)
+    pygame.draw.circle(badge, (0, 0, 0, 150), (size // 2, size // 2), size // 2)
+    return badge
 
 
 def run():
@@ -581,42 +637,12 @@ def run():
     screen = pygame.display.set_mode(WINDOW_SIZE, pygame.RESIZABLE)
     pygame.display.set_caption("SgrA")
 
-    title_font = pygame.font.SysFont("segoeui", 44, bold=True)
-    hint_font = pygame.font.SysFont("segoeui", 20)
-    small_font = pygame.font.SysFont("segoeui", 18)
-    name_fonts = [pygame.font.SysFont("segoeui", size) for size in NAME_FONT_SIZES]
-    # The fonts used by the panels and the windows, kept together in a "dictionary".
-    fonts = {"text": hint_font, "small": small_font, "names": name_fonts}
-
-    # We prepare ONCE how every tile will be drawn: its image, and the name
-    # (font and lines) if the tile needs it. This keeps the window fast.
-    text_width = TILE_WIDTH - 2 * TILE_PADDING
-    tiles = []
-    for game in games:
-        image, mode = load_cover_image(game["cover"])
-
-        if mode == "full":
-            # The cover already shows the title: no name to write.
-            area_top = 0
-            layout = None
-        else:
-            # No image: the name uses the whole tile.
-            # Wide image: the name uses the space below the image.
-            area_top = image.get_height() if mode == "top" else 0
-            area_height = TILE_HEIGHT - area_top - 2 * TILE_PADDING
-            layout = choose_layout(game["name"], name_fonts, text_width, area_height)
-
-        tiles.append({"image": image, "area_top": area_top, "layout": layout})
-
-    # The title is always the same: we draw it once and reuse it.
-    title = title_font.render("SgrA", True, TEXT_COLOR)
-    search_rect = pygame.Rect(GAP + title.get_width() + 40, BAR_Y, SEARCH_WIDTH, BAR_HEIGHT)
-
-    # A dark semi-transparent circle, drawn behind the star and the "+" to make
-    # them readable on top of any cover. SRCALPHA means "this image can be transparent".
-    badge = pygame.Surface((BADGE_SIZE, BADGE_SIZE), pygame.SRCALPHA)
-    pygame.draw.circle(badge, (0, 0, 0, 150), (BADGE_SIZE // 2, BADGE_SIZE // 2),
-                       BADGE_SIZE // 2)
+    # The covers are loaded ONCE at their original size: when the window changes
+    # size they are resized again from these originals, so they stay sharp.
+    originals = [load_cover_original(game["cover"]) for game in games]
+    # Fonts, tiles, title, search box and badge depend on the scale of the window:
+    # they are prepared at the start of the first frame, and again when it changes.
+    scale_ready = False
 
     # Controllers: a "dictionary" that links the id of each controller to its
     # object. We must keep these objects, otherwise pygame stops listening to them.
@@ -688,7 +714,22 @@ def run():
 
     while running:
         width, height = screen.get_size()
-        columns = max(1, (width - GAP) // (TILE_WIDTH + GAP))
+
+        # The scale follows the size of the window (see layout.py). When it changes
+        # (start, F11, window resized) everything that depends on it is made again.
+        if layout.set_scale(layout.compute_scale(width, height)) or not scale_ready:
+            scale_ready = True
+            fonts = make_fonts()
+            title_font, hint_font, small_font = fonts["title"], fonts["text"], fonts["small"]
+            name_fonts = fonts["names"]
+            tiles = make_tiles(games, originals, fonts)
+            badge = make_badge()
+            # The title is always the same: we draw it once and reuse it.
+            title = title_font.render("SgrA", True, TEXT_COLOR)
+            search_rect = pygame.Rect(px(GAP) + title.get_width() + px(40), px(BAR_Y),
+                                      px(SEARCH_WIDTH), px(BAR_HEIGHT))
+
+        columns = max(1, (width - px(GAP)) // (px(TILE_WIDTH) + px(GAP)))
 
         plus_index = 2 + len(custom_tabs)   # the number of the "+" page
         visible = get_visible(games, search_text,
@@ -821,7 +862,7 @@ def run():
                     drag["pos"] = event.pos
                     distance = (abs(event.pos[0] - drag["start"][0])
                                 + abs(event.pos[1] - drag["start"][1]))
-                    if distance > DRAG_THRESHOLD:
+                    if distance > px(DRAG_THRESHOLD):
                         drag["active"] = True      # it moved enough: this is a real drag
                     if drag["active"]:
                         drag["target"] = drag_target(drag, base_strip, plus_index,
@@ -1428,16 +1469,16 @@ def run():
         screen.fill(BACKGROUND)
 
         # Title (centered vertically with the search box).
-        screen.blit(title, (GAP, BAR_Y + BAR_HEIGHT // 2 - title.get_height() // 2))
+        screen.blit(title, (px(GAP), px(BAR_Y) + px(BAR_HEIGHT) // 2 - title.get_height() // 2))
 
         # The search box.
         border_color = SELECTED_COLOR if (searching or search_focus) else BOX_BORDER
-        pygame.draw.rect(screen, BOX_COLOR, search_rect, border_radius=10)
-        pygame.draw.rect(screen, border_color, search_rect, width=2, border_radius=10)
+        pygame.draw.rect(screen, BOX_COLOR, search_rect, border_radius=px(10))
+        pygame.draw.rect(screen, border_color, search_rect, width=px(2), border_radius=px(10))
         if search_focus:
             # Highlighted with the controller: the same thick border as the selected game.
-            pygame.draw.rect(screen, SELECTED_COLOR, search_rect.inflate(12, 12),
-                             width=OUTLINE_WIDTH, border_radius=14)
+            pygame.draw.rect(screen, SELECTED_COLOR, search_rect.inflate(px(12), px(12)),
+                             width=px(OUTLINE_WIDTH), border_radius=px(14))
 
         if search_text or searching:
             shown = search_text
@@ -1449,15 +1490,15 @@ def run():
             shown = "Press / or L3 to search"
             text_color = HINT_COLOR
         search_label = hint_font.render(shown, True, text_color)
-        screen.set_clip(search_rect.inflate(-8, -4))   # whatever is too long is cut at the edge
-        screen.blit(search_label, (search_rect.x + 12,
+        screen.set_clip(search_rect.inflate(-px(8), -px(4)))   # whatever is too long is cut at the edge
+        screen.blit(search_label, (search_rect.x + px(12),
                                    search_rect.centery - search_label.get_height() // 2))
         # While typing, a blinking cursor (every half a second) shows where
         # the next letter will be written.
         if searching and (pygame.time.get_ticks() // 500) % 2 == 0:
-            caret_x = search_rect.x + 12 + hint_font.size(search_text[:search_cursor])[0]
-            pygame.draw.line(screen, TEXT_COLOR, (caret_x, search_rect.y + 9),
-                             (caret_x, search_rect.bottom - 9), 2)
+            caret_x = search_rect.x + px(12) + hint_font.size(search_text[:search_cursor])[0]
+            pygame.draw.line(screen, TEXT_COLOR, (caret_x, search_rect.y + px(9)),
+                             (caret_x, search_rect.bottom - px(9)), px(2))
         screen.set_clip(None)
 
         # Number of games and controller status, on the right.
@@ -1466,14 +1507,16 @@ def run():
         else:
             count_text = str(len(games)) + " games"
         count = hint_font.render(count_text, True, HINT_COLOR)
-        screen.blit(count, (width - count.get_width() - GAP, 20))
+        screen.blit(count, (width - count.get_width() - px(GAP), px(20)))
 
         if controllers:
             controller_text = "Controller: " + list(controllers.values())[0].get_name()
         else:
             controller_text = "No controller detected"
+        # On small screens a long controller name is shortened with "…".
+        controller_text = layout.fit_text(controller_text, hint_font, px(260))
         status = hint_font.render(controller_text, True, HINT_COLOR)
-        screen.blit(status, (width - status.get_width() - GAP, 50))
+        screen.blit(status, (width - status.get_width() - px(GAP), px(50)))
 
         # The tabs: "All", "Favorites", the custom ones and the "+" button.
         labels = ["All", "Favorites"] + [tab["name"] for tab in custom_tabs] + ["+"]
@@ -1481,12 +1524,13 @@ def run():
         base_strip = layout_tab_strip(labels, hint_font, current_tab, edit_mode)
 
         # The area available for the tabs: between the search box and the right texts.
-        area_left = search_rect.right + 16
-        area_right = width - GAP - max(count.get_width(), status.get_width()) - 16
+        area_left = search_rect.right + px(16)
+        area_right = width - px(GAP) - max(count.get_width(), status.get_width()) - px(16)
         # The pencil button is fixed at the right end of the tabs (it does not slide).
-        edit_rect = pygame.Rect(max(area_left, area_right - EDIT_BUTTON_WIDTH), BAR_Y,
-                                EDIT_BUTTON_WIDTH, BAR_HEIGHT)
-        tab_area = pygame.Rect(area_left, BAR_Y, max(0, edit_rect.x - 8 - area_left), BAR_HEIGHT)
+        edit_rect = pygame.Rect(max(area_left, area_right - px(EDIT_BUTTON_WIDTH)), px(BAR_Y),
+                                px(EDIT_BUTTON_WIDTH), px(BAR_HEIGHT))
+        tab_area = pygame.Rect(area_left, px(BAR_Y), max(0, edit_rect.x - px(8) - area_left),
+                               px(BAR_HEIGHT))
 
         # A drag only makes sense for the open custom tab (if it changed, the drag is over).
         if drag is not None and (drag["number"] != current_tab or current_tab >= plus_index):
@@ -1513,10 +1557,10 @@ def run():
         if dragging:
             # While dragging near the left or right edge of the tab area, the strip
             # scrolls by itself, so the tab can reach tabs that are out of view.
-            if drag["pos"][0] > tab_area.right - EDGE_SCROLL_ZONE:
-                view_offset += EDGE_SCROLL_SPEED
-            elif drag["pos"][0] < tab_area.x + EDGE_SCROLL_ZONE:
-                view_offset -= EDGE_SCROLL_SPEED
+            if drag["pos"][0] > tab_area.right - px(EDGE_SCROLL_ZONE):
+                view_offset += px(EDGE_SCROLL_SPEED)
+            elif drag["pos"][0] < tab_area.x + px(EDGE_SCROLL_ZONE):
+                view_offset -= px(EDGE_SCROLL_SPEED)
             view_offset = max(0.0, min(view_offset, float(max_offset)))
         else:
             target_offset = 0
@@ -1553,7 +1597,7 @@ def run():
         options_rect = None
         # Everything we draw now is cut at the edges of tab_area
         # (a bit taller while dragging, so the "lifted" tab and its shadow are not cut).
-        screen.set_clip(tab_area.inflate(0, 16) if dragging else tab_area)
+        screen.set_clip(tab_area.inflate(0, px(16)) if dragging else tab_area)
 
         # The dragged tab is drawn last, so it stays above all the others.
         draw_order = [n for n in order if n != drag_number]
@@ -1562,8 +1606,8 @@ def run():
 
         for number in draw_order:
             is_dragged = dragging and number == drag_number
-            relative_rect = pygame.Rect(round(slide[slide_keys[number]]), BAR_Y,
-                                        strip[number].width, BAR_HEIGHT)
+            relative_rect = pygame.Rect(round(slide[slide_keys[number]]), px(BAR_Y),
+                                        strip[number].width, px(BAR_HEIGHT))
             rect = relative_rect.move(tab_area.x - offset, 0)
             tab_rects[number] = rect
             fill_color = SELECTED_COLOR if number == current_tab else TILE_COLOR
@@ -1571,27 +1615,27 @@ def run():
             if is_dragged:
                 # The empty "slot" where the tab will land if it is released now.
                 slot = strip[number].move(tab_area.x - offset, 0)
-                pygame.draw.rect(screen, HINT_COLOR, slot, width=2, border_radius=10)
+                pygame.draw.rect(screen, HINT_COLOR, slot, width=px(2), border_radius=px(10))
                 # The tab is "lifted": bigger, with a soft shadow below it.
-                rect = rect.inflate(10, 8).move(0, -4)
+                rect = rect.inflate(px(10), px(8)).move(0, -px(4))
                 shadow = pygame.Surface(rect.size, pygame.SRCALPHA)
-                pygame.draw.rect(shadow, (0, 0, 0, 110), shadow.get_rect(), border_radius=12)
-                screen.blit(shadow, rect.move(0, 7).topleft)
-                pygame.draw.rect(screen, fill_color, rect, border_radius=12)
-                pygame.draw.rect(screen, TEXT_COLOR, rect, width=2, border_radius=12)
+                pygame.draw.rect(shadow, (0, 0, 0, 110), shadow.get_rect(), border_radius=px(12))
+                screen.blit(shadow, rect.move(0, px(7)).topleft)
+                pygame.draw.rect(screen, fill_color, rect, border_radius=px(12))
+                pygame.draw.rect(screen, TEXT_COLOR, rect, width=px(2), border_radius=px(12))
             else:
-                pygame.draw.rect(screen, fill_color, rect, border_radius=10)
+                pygame.draw.rect(screen, fill_color, rect, border_radius=px(10))
 
             if number == plus_index:
-                draw_plus(screen, rect.center, 16, TEXT_COLOR)   # the "+" button
+                draw_plus(screen, rect.center, px(16), TEXT_COLOR)   # the "+" button
             else:
                 # The open custom tab has extra space: on the right for the "..." button
                 # or, in edit mode, one arrow on each side.
                 # (while it is being dragged, the tab shows only its name)
                 is_open_custom = number == current_tab and number >= 2 and not is_dragged
-                left_margin = ARROW_WIDTH if (is_open_custom and edit_mode) else 0
+                left_margin = px(ARROW_WIDTH) if (is_open_custom and edit_mode) else 0
                 if is_open_custom:
-                    right_margin = ARROW_WIDTH if edit_mode else OPTIONS_WIDTH
+                    right_margin = px(ARROW_WIDTH) if edit_mode else px(OPTIONS_WIDTH)
                 else:
                     right_margin = 0
                 label_width = rect.width - left_margin - right_margin
@@ -1606,12 +1650,12 @@ def run():
                     index = number - 2
                     can_left = index > 0
                     can_right = index < len(custom_tabs) - 1
-                    left_rect = pygame.Rect(rect.x, rect.y, ARROW_WIDTH, rect.height)
-                    right_rect = pygame.Rect(rect.right - ARROW_WIDTH, rect.y,
-                                             ARROW_WIDTH, rect.height)
-                    draw_arrow(screen, left_rect.center, 14, "left",
+                    left_rect = pygame.Rect(rect.x, rect.y, px(ARROW_WIDTH), rect.height)
+                    right_rect = pygame.Rect(rect.right - px(ARROW_WIDTH), rect.y,
+                                             px(ARROW_WIDTH), rect.height)
+                    draw_arrow(screen, left_rect.center, px(14), "left",
                                TEXT_COLOR if can_left else HINT_COLOR)
-                    draw_arrow(screen, right_rect.center, 14, "right",
+                    draw_arrow(screen, right_rect.center, px(14), "right",
                                TEXT_COLOR if can_right else HINT_COLOR)
                     if can_left:
                         arrow_rects["left"] = left_rect
@@ -1619,34 +1663,36 @@ def run():
                         arrow_rects["right"] = right_rect
                 elif is_open_custom:
                     # Three dots, one above the other: the "options" button.
-                    dots_x = rect.right - OPTIONS_WIDTH // 2 - 2
-                    for dot_y in (-7, 0, 7):
-                        pygame.draw.circle(screen, TEXT_COLOR, (dots_x, rect.centery + dot_y), 2)
-                    options_rect = pygame.Rect(rect.right - OPTIONS_WIDTH - 4, rect.y,
-                                               OPTIONS_WIDTH + 4, rect.height)
+                    dots_x = rect.right - px(OPTIONS_WIDTH) // 2 - px(2)
+                    for dot_y in (-px(7), 0, px(7)):
+                        pygame.draw.circle(screen, TEXT_COLOR, (dots_x, rect.centery + dot_y), px(2))
+                    options_rect = pygame.Rect(rect.right - px(OPTIONS_WIDTH) - px(4), rect.y,
+                                               px(OPTIONS_WIDTH) + px(4), rect.height)
         screen.set_clip(None)        # back to drawing on the whole window
 
         # The pencil button: it turns the edit mode on. In edit mode it becomes a
         # check mark ("done") and a colored bar explains what to do.
         pygame.draw.rect(screen, SELECTED_COLOR if edit_mode else TILE_COLOR,
-                         edit_rect, border_radius=10)
+                         edit_rect, border_radius=px(10))
         if edit_mode:
-            draw_check(screen, edit_rect.center, 18, TEXT_COLOR)
+            draw_check(screen, edit_rect.center, px(18), TEXT_COLOR)
         else:
-            draw_pencil(screen, edit_rect.center, 20, TEXT_COLOR)
+            draw_pencil(screen, edit_rect.center, px(20), TEXT_COLOR)
 
         if edit_mode:
-            banner = pygame.Rect(GAP, BAR_Y + BAR_HEIGHT + 10, width - 2 * GAP, 28)
-            pygame.draw.rect(screen, (36, 48, 90), banner, border_radius=8)
-            pygame.draw.rect(screen, SELECTED_COLOR, banner, width=1, border_radius=8)
+            banner = pygame.Rect(px(GAP), px(BAR_Y) + px(BAR_HEIGHT) + px(10),
+                                 width - 2 * px(GAP), px(28))
+            pygame.draw.rect(screen, (36, 48, 90), banner, border_radius=px(8))
+            pygame.draw.rect(screen, SELECTED_COLOR, banner, width=px(1), border_radius=px(8))
             if 2 <= current_tab < plus_index:
                 banner_text = ("Edit mode: drag a tab, or Left / Right moves the open tab  |  "
                                "LB / RB chooses another tab  |  Enter / A / B: done")
             else:
                 banner_text = ("Edit mode: this tab cannot be moved  |  "
                                "LB / RB chooses another tab  |  Enter / A / B: done")
+            banner_text = layout.fit_text(banner_text, small_font, banner.width - px(28))
             banner_label = small_font.render(banner_text, True, TEXT_COLOR)
-            screen.blit(banner_label, (banner.x + 14,
+            screen.blit(banner_label, (banner.x + px(14),
                                        banner.centery - banner_label.get_height() // 2))
 
         tile_rects.clear()
@@ -1656,17 +1702,17 @@ def run():
 
         if current_tab == plus_index:
             # The "+" page: a big "New Tab" button in the middle.
-            new_tab_rect = pygame.Rect(0, 0, 380, 130)
-            new_tab_rect.center = (width // 2, (TOP_BAR + height - BOTTOM_BAR) // 2)
-            pygame.draw.rect(screen, TILE_COLOR, new_tab_rect, border_radius=20)
-            pygame.draw.rect(screen, SELECTED_COLOR, new_tab_rect, width=OUTLINE_WIDTH,
-                             border_radius=20)
+            new_tab_rect = pygame.Rect(0, 0, px(380), px(130))
+            new_tab_rect.center = (width // 2, (px(TOP_BAR) + height - px(BOTTOM_BAR)) // 2)
+            pygame.draw.rect(screen, TILE_COLOR, new_tab_rect, border_radius=px(20))
+            pygame.draw.rect(screen, SELECTED_COLOR, new_tab_rect, width=px(OUTLINE_WIDTH),
+                             border_radius=px(20))
             new_label = title_font.render("New Tab", True, TEXT_COLOR)
             screen.blit(new_label, (new_tab_rect.centerx - new_label.get_width() // 2,
-                                    new_tab_rect.y + 22))
+                                    new_tab_rect.y + px(22)))
             new_hint = small_font.render("Press Enter / A or click to name it", True, HINT_COLOR)
             screen.blit(new_hint, (new_tab_rect.centerx - new_hint.get_width() // 2,
-                                   new_tab_rect.bottom - 38))
+                                   new_tab_rect.bottom - px(38)))
 
         elif not visible:
             # Nothing to show: we explain why.
@@ -1683,18 +1729,18 @@ def run():
                                  "(or right-click) to add it here."]
             for number, line in enumerate(message_lines):
                 message = name_fonts[0].render(line, True, TEXT_COLOR if number == 0 else HINT_COLOR)
-                screen.blit(message, (GAP, TOP_BAR + GAP + number * 40))
+                screen.blit(message, (px(GAP), px(TOP_BAR) + px(GAP) + number * px(40)))
 
         else:
-            grid_width = columns * TILE_WIDTH + (columns - 1) * GAP
+            grid_width = columns * px(TILE_WIDTH) + (columns - 1) * px(GAP)
             left = (width - grid_width) // 2
 
             # How many rows fit between the top bar and the bottom bar,
             # and which row to show first so that the selected tile is visible.
             # (when the on-screen keyboard is open, the games end where it begins)
-            grid_bottom = kb_panel.top if kb_visible else height - BOTTOM_BAR
-            available = grid_bottom - TOP_BAR
-            visible_rows = max(1, (available + GAP) // (TILE_HEIGHT + GAP))
+            grid_bottom = kb_panel.top if kb_visible else height - px(BOTTOM_BAR)
+            available = grid_bottom - px(TOP_BAR)
+            visible_rows = max(1, (available + px(GAP)) // (px(TILE_HEIGHT) + px(GAP)))
             selected_row = selected // columns
             first_row = max(0, selected_row - visible_rows + 1)
 
@@ -1710,13 +1756,13 @@ def run():
                 game = games[game_index]
                 tile = tiles[game_index]
 
-                x = left + col * (TILE_WIDTH + GAP)
-                y = TOP_BAR + (row - first_row) * (TILE_HEIGHT + GAP)
-                rect = pygame.Rect(x, y, TILE_WIDTH, TILE_HEIGHT)
+                x = left + col * (px(TILE_WIDTH) + px(GAP))
+                y = px(TOP_BAR) + (row - first_row) * (px(TILE_HEIGHT) + px(GAP))
+                rect = pygame.Rect(x, y, px(TILE_WIDTH), px(TILE_HEIGHT))
                 tile_rects[position] = rect
 
                 # a) The background of the tile.
-                pygame.draw.rect(screen, TILE_COLOR, rect, border_radius=10)
+                pygame.draw.rect(screen, TILE_COLOR, rect, border_radius=px(10))
 
                 # b) The cover image, if this game has one.
                 if tile["image"] is not None:
@@ -1727,47 +1773,47 @@ def run():
                     font, lines = tile["layout"]
                     line_height = font.get_linesize()
                     block_height = len(lines) * line_height
-                    area_height = TILE_HEIGHT - tile["area_top"]
+                    area_height = px(TILE_HEIGHT) - tile["area_top"]
                     text_y = y + tile["area_top"] + (area_height - block_height) // 2
                     for number, line in enumerate(lines):
                         label = font.render(line, True, TEXT_COLOR)
-                        screen.blit(label, (x + TILE_PADDING, text_y + number * line_height))
+                        screen.blit(label, (x + px(TILE_PADDING), text_y + number * line_height))
 
                 # d) The star: always shown for the favorites, and for the
                 # selected game (as an empty star) so it can be touched.
                 is_favorite = game_key(game) in favorites
-                badge_x = x + TILE_WIDTH - BADGE_SIZE - 6
-                badge_y = y + 6
+                badge_x = x + px(TILE_WIDTH) - px(BADGE_SIZE) - px(6)
+                badge_y = y + px(6)
                 # While the search box is in use (typing, or highlighted with the
                 # controller) no game looks selected: the user is working on the box.
                 game_selected = position == selected and not (searching or search_focus)
                 if is_favorite or game_selected:
                     screen.blit(badge, (badge_x, badge_y))
-                    draw_star(screen, (badge_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
-                              12, is_favorite)
+                    draw_star(screen, (badge_x + px(BADGE_SIZE) // 2, badge_y + px(BADGE_SIZE) // 2),
+                              px(12), is_favorite)
                     # The touch area is a bit bigger than the star (44x44 pixels).
-                    star_rects[position] = pygame.Rect(badge_x - 4, badge_y - 4,
-                                                       BADGE_SIZE + 8, BADGE_SIZE + 8)
+                    star_rects[position] = pygame.Rect(badge_x - px(4), badge_y - px(4),
+                                                       px(BADGE_SIZE) + px(8), px(BADGE_SIZE) + px(8))
 
                 # e) For the selected game, a "+" next to the star: it opens the
                 # panel "Add to tab" (useful with the touch screen).
                 if game_selected:
-                    plus_x = badge_x - BADGE_SIZE - 6
+                    plus_x = badge_x - px(BADGE_SIZE) - px(6)
                     screen.blit(badge, (plus_x, badge_y))
-                    draw_plus(screen, (plus_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
-                              14, TEXT_COLOR)
-                    add_rects[position] = pygame.Rect(plus_x - 2, badge_y - 4,
-                                                      BADGE_SIZE + 4, BADGE_SIZE + 8)
+                    draw_plus(screen, (plus_x + px(BADGE_SIZE) // 2, badge_y + px(BADGE_SIZE) // 2),
+                              px(14), TEXT_COLOR)
+                    add_rects[position] = pygame.Rect(plus_x - px(2), badge_y - px(4),
+                                                      px(BADGE_SIZE) + px(4), px(BADGE_SIZE) + px(8))
 
                 # f) A colored border around the selected tile.
                 if game_selected:
-                    pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
-                                     width=OUTLINE_WIDTH, border_radius=14)
+                    pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(px(16), px(16)),
+                                     width=px(OUTLINE_WIDTH), border_radius=px(14))
 
         # In edit mode the games are dimmed: they cannot be used until the edit mode ends.
         if edit_mode:
-            dim_area(screen, pygame.Rect(0, TOP_BAR - 10, width,
-                                         height - TOP_BAR + 10 - BOTTOM_BAR))
+            dim_area(screen, pygame.Rect(0, px(TOP_BAR) - px(10), width,
+                                         height - px(TOP_BAR) + px(10) - px(BOTTOM_BAR)))
 
         # Help text at the bottom (a custom tab has a few extra commands).
         hint_text = ("Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
@@ -1777,8 +1823,10 @@ def run():
         if edit_mode:
             hint_text = ("Edit mode | Left/Right: move tab | LB/RB: choose tab"
                          " | Enter/A/B/Esc: done | Start/F2/Del: tab options")
+        # On small screens the help text is shortened with "…" so it never leaves the window.
+        hint_text = layout.fit_text(hint_text, small_font, width - 2 * px(GAP))
         hint = small_font.render(hint_text, True, HINT_COLOR)
-        screen.blit(hint, (GAP, height - hint.get_height() - 10))
+        screen.blit(hint, (px(GAP), height - hint.get_height() - px(10)))
 
         # The panels and windows are drawn on top of everything.
         if panel_open:
@@ -1822,11 +1870,11 @@ def run():
         # The small message ("Added to ...") appears for a moment at the bottom.
         if toast_text and pygame.time.get_ticks() < toast_until:
             toast = hint_font.render(toast_text, True, TEXT_COLOR)
-            toast_rect = toast.get_rect().inflate(40, 24)
-            toast_rect.midbottom = (width // 2, height - BOTTOM_BAR - 6)
-            pygame.draw.rect(screen, PANEL_COLOR, toast_rect, border_radius=14)
-            pygame.draw.rect(screen, SELECTED_COLOR, toast_rect, width=2, border_radius=14)
-            screen.blit(toast, (toast_rect.x + 20, toast_rect.y + 12))
+            toast_rect = toast.get_rect().inflate(px(40), px(24))
+            toast_rect.midbottom = (width // 2, height - px(BOTTOM_BAR) - px(6))
+            pygame.draw.rect(screen, PANEL_COLOR, toast_rect, border_radius=px(14))
+            pygame.draw.rect(screen, SELECTED_COLOR, toast_rect, width=px(2), border_radius=px(14))
+            screen.blit(toast, (toast_rect.x + px(20), toast_rect.y + px(12)))
 
         pygame.display.flip()
         clock.tick(60)
