@@ -15,6 +15,8 @@ from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
                   default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
 from main import launch_game
+from text_tools import fold_text
+import keyboard as osk   # the on-screen keyboard ("osk"), for touch and controller
 
 # --- Settings: easy to change if you want a different look ---
 WINDOW_SIZE = (1280, 780)   # starting size of the window (width, height)
@@ -69,6 +71,8 @@ BUTTON_TAB_PREVIOUS = 4   # LB: previous tab
 BUTTON_TAB_NEXT = 5       # RB: next tab
 BUTTON_START = 7          # Start (the "menu" button): options of the open custom tab
 BUTTON_EDIT = 6           # View (the small button left of the center): edit mode
+BUTTON_SEARCH = 8         # L3 (press the left stick): start searching,
+                          # and uppercase on / off while the on-screen keyboard is open
 
 # How the tabs are numbered:
 #   0 = "All", 1 = "Favorites", 2 and more = the custom tabs,
@@ -180,11 +184,13 @@ def get_visible(games, search_text, allowed_keys):
     """Returns the list of positions (in the list "games") of the games to show:
     only those that belong to the current tab and whose name contains the
     search text."""
-    search_lower = search_text.lower()   # lowercase, so "elden" finds "ELDEN RING"
+    # fold_text() removes accents and uppercase, so "elden" finds "ELDEN RING"
+    # and "pokemon" finds "Pokémon".
+    search_simple = fold_text(search_text)
     visible = []
     for index, game in enumerate(games):
         # "a not in b" is True when the text a is NOT contained in the text b.
-        if search_lower not in game["name"].lower():
+        if search_simple not in fold_text(game["name"]):
             continue
         if allowed_keys is not None and game_key(game) not in allowed_keys:
             continue
@@ -476,15 +482,19 @@ def draw_tab_menu(screen, fonts, tab_name, selected_row):
     return box, row_rects
 
 
-def draw_dialog(screen, fonts, dialog):
+def draw_dialog(screen, fonts, dialog, area=None):
     """Draws the window of a dialog: "New tab", "Rename tab" or "Delete tab?".
-    Returns the rectangles of the two buttons (for clicks)."""
+    area = the part of the window where the dialog is centered (None = the whole
+    window). When the on-screen keyboard is open, area is the space above it.
+    Returns the rectangles of the window and of the two buttons (for clicks)."""
     width, height = screen.get_size()
     dim_screen(screen)
+    if area is None:
+        area = screen.get_rect()
 
     kind = dialog["kind"]
     box = pygame.Rect(0, 0, 520, 250 if kind == "delete" else 280)
-    box.center = (width // 2, height // 2)
+    box.center = area.center
     pygame.draw.rect(screen, PANEL_COLOR, box, border_radius=16)
     pygame.draw.rect(screen, BOX_BORDER, box, width=2, border_radius=16)
 
@@ -535,9 +545,14 @@ def draw_dialog(screen, fonts, dialog):
             error = fonts["small"].render(dialog["error"], True, ERROR_COLOR)
             screen.blit(error, (box.x + 28, box.y + 152))
 
-        main_text = "Create (Enter / A)" if kind == "new" else "Save (Enter / A)"
+        # With the on-screen keyboard (controller or touch) Start confirms, because
+        # A types the highlighted key. Without it, Enter confirms.
+        keyboard_open = area != screen.get_rect()
+        confirm_key = "Start" if keyboard_open else "Enter"
+        cancel_key = "B" if keyboard_open else "Esc"
+        main_text = ("Create (" if kind == "new" else "Save (") + confirm_key + ")"
         buttons = ((main_rect, main_text, SELECTED_COLOR, -1),
-                   (cancel_rect, "Cancel (Esc / B)", TILE_COLOR, -1))
+                   (cancel_rect, "Cancel (" + cancel_key + ")", TILE_COLOR, -1))
 
     for rect, button_text, color, focus_number in buttons:
         pygame.draw.rect(screen, color, rect, border_radius=10)
@@ -548,7 +563,7 @@ def draw_dialog(screen, fonts, dialog):
         if kind == "delete" and dialog["focus"] == focus_number:
             pygame.draw.rect(screen, TEXT_COLOR, rect.inflate(8, 8), width=3, border_radius=12)
 
-    return {"main": main_rect, "cancel": cancel_rect}
+    return {"box": box, "main": main_rect, "cancel": cancel_rect}
 
 
 def run():
@@ -621,6 +636,7 @@ def run():
     current_tab = 0           # the open tab (0 = "All")
     search_text = ""          # what the user has typed in the search box
     searching = False         # True while the user is typing in the search box
+    search_focus = False      # True while the search box is highlighted (Up from the first row)
     search_cursor = 0         # where the cursor is inside the search text
     repeat_on = False         # True while a key held down repeats (only in text fields)
     edit_mode = False         # True while the user is editing the tabs (reordering them)
@@ -655,6 +671,19 @@ def run():
     slide = {}                # the position each tab shows right now (for the gliding effect)
     view_offset = 0.0         # how much the strip is slid to the left right now (it glides too)
 
+    # The on-screen keyboard (see keyboard.py).
+    kb = osk.new_keyboard()   # its state: highlighted key, shift, held key, accents strip
+    kb_visible = False        # True while it is shown at the bottom of the window
+    kb_popup = []             # where the accented letters are (for touches)
+    last_input = "mouse"      # the device used last: "keyboard", "mouse", "touch" or "pad"
+    was_typing = False        # was a text field open in the previous frame?
+    kb_was_visible = False    # was the keyboard shown in the previous frame?
+    kb_shown_at = 0           # when the keyboard appeared (milliseconds), for its slide-up animation
+    kb_hidden_at = None       # when the keyboard started to close (None = it is not closing)
+    # A custom kind of event: the keyboard uses it to send actions that happen
+    # with time (holding Backspace repeats it) or more than one at once.
+    KEYBOARD_EVENT = pygame.event.custom_type()
+
     running = True
 
     while running:
@@ -664,6 +693,8 @@ def run():
         plus_index = 2 + len(custom_tabs)   # the number of the "+" page
         visible = get_visible(games, search_text,
                               get_allowed_keys(current_tab, favorites, custom_tabs))
+        # Where the on-screen keyboard and its keys are, for this window size.
+        kb_panel, kb_keys = osk.layout_keyboard(width, height)
 
         # --- 1) Read what the user did (keys, clicks, controller...) ---
         for event in pygame.event.get():
@@ -680,16 +711,43 @@ def run():
             delete_key = False      # ...delete the open custom tab (Delete key)?
             start_search = False    # ...start typing in the search box?
             leave_search = False    # ...stop typing in the search box?
+            back_to_box = False     # ...and keep the search box highlighted (B on the keyboard)?
             typed = ""              # a letter typed on the keyboard
             backspace = False       # the Backspace key
             delete_forward = False  # the Delete key inside a text field
             text_move = ""          # moving the cursor: "left", "right", "home" or "end"
             click = None            # position of a left click / touch
+            click_touch = False     # True if that click was a finger on the screen
+            release = None          # position where the left button / finger was released
             right_click = None      # position of a right click
+            pad_input = False       # True if this event comes from the controller
+            pad_button = None       # the controller button pressed now (its number)
+            pad_release = None      # the controller button released now (its number)
+            kb_actions = []         # actions of the on-screen keyboard to apply
 
             # While the search box or a window with a name field is active,
             # the letter keys must write text instead of giving commands.
             typing = searching or (dialog is not None and dialog["kind"] != "delete")
+
+            # Remember which device the user used last.
+            if event.type == pygame.KEYDOWN:
+                last_input = "keyboard"
+            elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+                # pygame-ce marks the clicks that were really a finger with "touch".
+                last_input = "touch" if getattr(event, "touch", False) else "mouse"
+            elif (event.type in (pygame.JOYBUTTONDOWN, pygame.JOYHATMOTION)
+                  or (event.type == pygame.JOYAXISMOTION and event.axis in (0, 1)
+                      and abs(event.value) > STICK_THRESHOLD)):
+                last_input = "pad"
+
+            # While typing, the on-screen keyboard follows the device in use:
+            # typing on the physical keyboard hides it, the controller shows it again.
+            if typing:
+                if last_input == "keyboard":
+                    kb_visible = False
+                elif last_input == "pad" and not kb_visible:
+                    kb_visible = True
+                    continue   # this press only brings the keyboard back
 
             if event.type == pygame.QUIT:
                 running = False
@@ -753,6 +811,7 @@ def run():
                 # A touch on the screen also arrives here, like a left click.
                 if event.button == 1:
                     click = event.pos
+                    click_touch = getattr(event, "touch", False)
                 elif event.button == 3:
                     right_click = event.pos
 
@@ -769,6 +828,7 @@ def run():
                                                      tab_area, round(view_offset))
 
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                release = event.pos
                 # The pointer (or the finger) was released: the tab lands in its new place.
                 if drag is not None:
                     if drag["active"] and 2 <= drag["number"] < plus_index:
@@ -788,6 +848,7 @@ def run():
 
             elif event.type == pygame.JOYHATMOTION:
                 # The directional pad (D-pad). event.value is a pair (x, y).
+                pad_input = True
                 hat_x, hat_y = event.value
                 if hat_x == 1:
                     direction = "right"
@@ -809,6 +870,7 @@ def run():
 
                 # One push of the stick = one step.
                 if new_state != 0 and new_state != stick_state[event.axis]:
+                    pad_input = True
                     if event.axis == 0:
                         direction = "right" if new_state == 1 else "left"
                     else:
@@ -816,6 +878,8 @@ def run():
                 stick_state[event.axis] = new_state
 
             elif event.type == pygame.JOYBUTTONDOWN:
+                pad_input = True
+                pad_button = event.button
                 if event.button == BUTTON_LAUNCH:
                     confirm = True
                 elif event.button == BUTTON_BACK:
@@ -832,6 +896,130 @@ def run():
                     edit_tab = True
                 elif event.button == BUTTON_EDIT:
                     edit_toggle = True
+                elif event.button == BUTTON_SEARCH:
+                    start_search = True
+
+            elif event.type == pygame.JOYBUTTONUP:
+                pad_input = True
+                pad_release = event.button
+
+            elif event.type == KEYBOARD_EVENT:
+                kb_actions.append(event.action)   # an action sent by the on-screen keyboard
+
+            # While the keyboard slides down (closing), touches, clicks and controller
+            # input are thrown away too: the games behind it are appearing again and
+            # a touch there could start a game that is not fully visible yet.
+            # (The physical keyboard keeps working.)
+            if (not kb_visible and kb_hidden_at is not None
+                    and osk.is_animating(pygame.time.get_ticks() - kb_hidden_at)):
+                click = right_click = release = None
+                if pad_input:
+                    pad_input = False
+                    pad_button = pad_release = None
+                    direction = None
+                    confirm = back = toggle_fav = open_panel = False
+                    edit_tab = edit_toggle = start_search = False
+                    tab_change = 0
+
+            # --- The on-screen keyboard, when it is shown ---
+            # Touches on it and controller buttons become keyboard presses, and the
+            # buttons lose their normal meaning (A types instead of launching a game).
+            if typing and kb_visible:
+                now = pygame.time.get_ticks()
+
+                # While the keyboard slides up it ignores EVERY touch, click and controller
+                # input (they are thrown away), so nothing can be typed or chosen by mistake.
+                # It is still sliding if it appeared in this frame, or less than
+                # ANIMATION_MS milliseconds ago.
+                kb_animating = (not kb_was_visible
+                                or osk.is_animating(now - kb_shown_at))
+                if kb_animating:
+                    click = right_click = release = None
+                    kb_actions = []
+                    if pad_input:
+                        pad_input = False
+                        pad_button = pad_release = None
+                        direction = None
+                        confirm = back = toggle_fav = open_panel = False
+                        edit_tab = edit_toggle = start_search = False
+                        tab_change = 0
+
+                if click is not None:
+                    if kb["popup"] is not None:
+                        # The strip of the accents is open: a touch picks an accent,
+                        # a touch anywhere else closes the strip.
+                        hits = [index for index, rect in enumerate(kb_popup)
+                                if rect.collidepoint(click)]
+                        if hits:
+                            kb_actions += osk.popup_choose(kb, hits[0])
+                        else:
+                            osk.close_popup(kb)
+                        click = None
+                    elif kb_panel.collidepoint(click):
+                        position = osk.key_at(kb_keys, click)
+                        if position is not None:
+                            kb_actions += osk.begin_press(kb, position[0], position[1], now)
+                        click = None   # a touch on the keyboard is not a normal click
+                if release is not None and kb["press"] is not None:
+                    kb_actions += osk.end_press(kb, now)
+
+                if pad_input:
+                    if direction:
+                        if kb["popup"] is not None:
+                            osk.popup_move(kb, direction)
+                        else:
+                            osk.move_focus(kb, direction)
+                    if pad_button == BUTTON_LAUNCH:          # A: press the highlighted key
+                        if kb["popup"] is not None:
+                            kb_actions += osk.popup_choose(kb)
+                        else:
+                            kb_actions += osk.begin_press(kb, kb["row"], kb["col"], now)
+                    elif pad_button == BUTTON_CONTEXT:       # X: Backspace (repeats while held)
+                        row, col = osk.find_key(osk.BACKSPACE)
+                        kb_actions += osk.begin_press(kb, row, col, now, move_focus_to_key=False)
+                    elif pad_button == BUTTON_FAVORITE:      # Y: space
+                        kb_actions.append(("type", " "))
+                    elif pad_button == BUTTON_TAB_PREVIOUS:  # LB: cursor to the left
+                        kb_actions.append(("move", "left"))
+                    elif pad_button == BUTTON_TAB_NEXT:      # RB: cursor to the right
+                        kb_actions.append(("move", "right"))
+                    elif pad_button == BUTTON_START:         # Start: done
+                        kb_actions.append(("done",))
+                    elif pad_button == BUTTON_SEARCH:        # L3: uppercase on / off
+                        osk.toggle_shift(kb)
+                    elif pad_button == BUTTON_BACK:          # B: close the accents, or the keyboard
+                        if kb["popup"] is not None:
+                            osk.close_popup(kb)
+                        else:
+                            kb_actions.append(("close",))
+                    if pad_release in (BUTTON_LAUNCH, BUTTON_CONTEXT) and kb["press"] is not None:
+                        kb_actions += osk.end_press(kb, now)
+                    # The buttons were used by the keyboard: they must do nothing else.
+                    direction = None
+                    confirm = back = toggle_fav = open_panel = False
+                    edit_tab = edit_toggle = start_search = False
+                    tab_change = 0
+
+                # Turn the keyboard actions into the same flags the physical keyboard uses.
+                # One action per event: the others are sent again as new events.
+                for number, action in enumerate(kb_actions):
+                    if number > 0:
+                        pygame.event.post(pygame.event.Event(KEYBOARD_EVENT, action=action))
+                        continue
+                    if action[0] == "type":
+                        typed = action[1]
+                    elif action[0] == "backspace":
+                        backspace = True
+                    elif action[0] == "move":
+                        text_move = action[1]
+                    elif action[0] == "done":
+                        confirm = True
+                    elif action[0] == "close":
+                        if searching:
+                            leave_search = True   # search: close the keyboard, keep the text,
+                            back_to_box = True    # and stay on the search box (A types again)
+                        else:
+                            back = True           # New / Rename tab: same as Cancel
 
             # --- Now we apply what we understood. ---
             # Four situations, in order of priority:
@@ -896,6 +1084,8 @@ def run():
                             confirm = True
                         elif dialog_rects["cancel"].collidepoint(click):
                             back = True
+                        elif click_touch and dialog_rects["box"].collidepoint(click):
+                            kb_visible = True   # a finger on the window: show the keyboard
 
                     if back:
                         dialog = None                  # cancel
@@ -997,6 +1187,7 @@ def run():
                 if edit_toggle:
                     edit_mode = not edit_mode
                     searching = False
+                    search_focus = False
 
                 if searching:
                     if typed or backspace or delete_forward or text_move:
@@ -1008,9 +1199,33 @@ def run():
                     if confirm or leave_search:
                         searching = False
                         confirm = False   # this Enter only stops the typing: it must not launch
+                        # B on the on-screen keyboard: the search box stays highlighted, so a
+                        # second A opens the keyboard again instead of launching a game.
+                        # Done / Start / Enter instead go to the games (the first result).
+                        search_focus = back_to_box
+
+                # "Up" from the first row of games only HIGHLIGHTS the search box: the
+                # keyboard does not open, so a push too many while scrolling is harmless.
+                # Then A / Enter starts typing, Down or B / Esc goes back to the games.
+                if (direction == "up" and not edit_mode and not searching and not search_focus
+                        and current_tab != plus_index and (not visible or selected < columns)):
+                    search_focus = True
+                    direction = None
+                elif search_focus:
+                    if direction == "down" or back:
+                        search_focus = False      # back to the games, nothing else happens
+                        back = False
+                    elif confirm:
+                        search_focus = False
+                        start_search = True       # A / Enter on the box: start typing
+                        confirm = False           # it must not launch a game
+                    # While the box is highlighted, the game commands do nothing.
+                    direction = None
+                    toggle_fav = open_panel = False
 
                 if start_search and not edit_mode:
                     searching = True
+                    search_focus = False   # typing now: the highlight is no longer needed
                     search_cursor = len(search_text)   # the cursor goes at the end
 
                 if tab_change:
@@ -1069,10 +1284,13 @@ def run():
 
                 # Left click / touch.
                 if click is not None:
+                    search_focus = False     # the mouse or the finger chooses by itself
                     if search_rect.collidepoint(click):
                         edit_mode = False    # clicking the search box ends the edit mode
                         searching = True
                         search_cursor = len(search_text)
+                        if click_touch:
+                            kb_visible = True   # a finger on the search box: show the keyboard
                     else:
                         searching = False
                         handled = False
@@ -1154,6 +1372,38 @@ def run():
         # after 400 milliseconds it repeats every 40 milliseconds. Outside the text
         # fields the repeat stays OFF, otherwise holding Enter would launch a game
         # many times.
+        # The on-screen keyboard appears when a text field opens with a finger or
+        # the controller (not with the physical keyboard or the mouse), and it
+        # disappears when the text field closes.
+        typing_now = searching or (dialog is not None and dialog["kind"] != "delete")
+        if typing_now and not was_typing:
+            kb_visible = last_input in ("touch", "pad")
+            osk.reset(kb)
+        elif not typing_now:
+            kb_visible = False
+            osk.reset(kb)
+        was_typing = typing_now
+        now = pygame.time.get_ticks()
+        closing = kb_hidden_at is not None and osk.is_animating(now - kb_hidden_at)
+        if kb_visible and not kb_was_visible:
+            # The keyboard has just appeared: its slide-up animation starts now...
+            kb_shown_at = now
+            if closing:
+                # ...but if it was still closing, it goes up again from where it is.
+                position = osk.closing_offset(now - kb_hidden_at, kb_panel.height)
+                kb_shown_at = now - osk.opening_elapsed_for_offset(position, kb_panel.height)
+            kb_hidden_at = None
+        elif kb_was_visible and not kb_visible:
+            # The keyboard has just been closed: its slide-down animation starts now,
+            # from where it is (it may still have been opening).
+            position = osk.slide_offset(now - kb_shown_at, kb_panel.height)
+            kb_hidden_at = now - osk.closing_elapsed_for_offset(position, kb_panel.height)
+        kb_was_visible = kb_visible
+        if kb_visible:
+            # A key held down: Backspace repeats, a letter may open its accents.
+            for action in osk.update(kb, pygame.time.get_ticks()):
+                pygame.event.post(pygame.event.Event(KEYBOARD_EVENT, action=action))
+
         want_repeat = searching or (dialog is not None and dialog["kind"] != "delete")
         if want_repeat != repeat_on:
             if want_repeat:
@@ -1181,15 +1431,22 @@ def run():
         screen.blit(title, (GAP, BAR_Y + BAR_HEIGHT // 2 - title.get_height() // 2))
 
         # The search box.
-        border_color = SELECTED_COLOR if searching else BOX_BORDER
+        border_color = SELECTED_COLOR if (searching or search_focus) else BOX_BORDER
         pygame.draw.rect(screen, BOX_COLOR, search_rect, border_radius=10)
         pygame.draw.rect(screen, border_color, search_rect, width=2, border_radius=10)
+        if search_focus:
+            # Highlighted with the controller: the same thick border as the selected game.
+            pygame.draw.rect(screen, SELECTED_COLOR, search_rect.inflate(12, 12),
+                             width=OUTLINE_WIDTH, border_radius=14)
 
         if search_text or searching:
             shown = search_text
             text_color = TEXT_COLOR
+        elif search_focus:
+            shown = "Press A / Enter to search"
+            text_color = TEXT_COLOR
         else:
-            shown = "Press / to search"
+            shown = "Press / or L3 to search"
             text_color = HINT_COLOR
         search_label = hint_font.render(shown, True, text_color)
         screen.set_clip(search_rect.inflate(-8, -4))   # whatever is too long is cut at the edge
@@ -1434,7 +1691,9 @@ def run():
 
             # How many rows fit between the top bar and the bottom bar,
             # and which row to show first so that the selected tile is visible.
-            available = height - TOP_BAR - BOTTOM_BAR
+            # (when the on-screen keyboard is open, the games end where it begins)
+            grid_bottom = kb_panel.top if kb_visible else height - BOTTOM_BAR
+            available = grid_bottom - TOP_BAR
             visible_rows = max(1, (available + GAP) // (TILE_HEIGHT + GAP))
             selected_row = selected // columns
             first_row = max(0, selected_row - visible_rows + 1)
@@ -1479,7 +1738,10 @@ def run():
                 is_favorite = game_key(game) in favorites
                 badge_x = x + TILE_WIDTH - BADGE_SIZE - 6
                 badge_y = y + 6
-                if is_favorite or position == selected:
+                # While the search box is in use (typing, or highlighted with the
+                # controller) no game looks selected: the user is working on the box.
+                game_selected = position == selected and not (searching or search_focus)
+                if is_favorite or game_selected:
                     screen.blit(badge, (badge_x, badge_y))
                     draw_star(screen, (badge_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
                               12, is_favorite)
@@ -1489,7 +1751,7 @@ def run():
 
                 # e) For the selected game, a "+" next to the star: it opens the
                 # panel "Add to tab" (useful with the touch screen).
-                if position == selected:
+                if game_selected:
                     plus_x = badge_x - BADGE_SIZE - 6
                     screen.blit(badge, (plus_x, badge_y))
                     draw_plus(screen, (plus_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
@@ -1498,7 +1760,7 @@ def run():
                                                       BADGE_SIZE + 4, BADGE_SIZE + 8)
 
                 # f) A colored border around the selected tile.
-                if position == selected:
+                if game_selected:
                     pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
                                      width=OUTLINE_WIDTH, border_radius=14)
 
@@ -1509,9 +1771,9 @@ def run():
 
         # Help text at the bottom (a custom tab has a few extra commands).
         hint_text = ("Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
-                     " | LB/RB/Tab: change tab | E/View: edit tabs | /: search | Esc/B: back")
+                     " | LB/RB/Tab: change tab | E/View: edit tabs | / or L3: search | Esc/B: back")
         if 2 <= current_tab < plus_index:
-            hint_text = hint_text.replace("/: search", "Start/F2/Del: edit tab")
+            hint_text = hint_text.replace("/ or L3: search", "Start/F2/Del: edit tab")
         if edit_mode:
             hint_text = ("Edit mode | Left/Right: move tab | LB/RB: choose tab"
                          " | Enter/A/B/Esc: done | Start/F2/Del: tab options")
@@ -1532,9 +1794,30 @@ def run():
             tab_menu_rect, tab_menu_rects = None, {}
 
         if dialog is not None:
-            dialog_rects = draw_dialog(screen, fonts, dialog)
+            # With the keyboard open, the window moves to the space above it.
+            area = pygame.Rect(0, 0, width, kb_panel.top) if kb_visible else None
+            dialog_rects = draw_dialog(screen, fonts, dialog, area)
         else:
             dialog_rects = None
+
+        # The on-screen keyboard is drawn above everything else.
+        if kb_visible:
+            # During the animation the keyboard is drawn lower, then it reaches its place.
+            offset = osk.slide_offset(pygame.time.get_ticks() - kb_shown_at, kb_panel.height)
+            if offset > 0:
+                moved_keys = {position: rect.move(0, offset) for position, rect in kb_keys.items()}
+                osk.draw_keyboard(screen, kb, kb_panel.move(0, offset), moved_keys)
+                kb_popup = []    # nothing can be touched while it moves
+            else:
+                kb_popup = osk.draw_keyboard(screen, kb, kb_panel, kb_keys)
+        elif kb_hidden_at is not None and osk.is_animating(pygame.time.get_ticks() - kb_hidden_at):
+            # The keyboard was closed: it slides down out of the window.
+            offset = osk.closing_offset(pygame.time.get_ticks() - kb_hidden_at, kb_panel.height)
+            moved_keys = {position: rect.move(0, offset) for position, rect in kb_keys.items()}
+            osk.draw_keyboard(screen, kb, kb_panel.move(0, offset), moved_keys)
+            kb_popup = []
+        else:
+            kb_popup = []
 
         # The small message ("Added to ...") appears for a moment at the bottom.
         if toast_text and pygame.time.get_ticks() < toast_until:
