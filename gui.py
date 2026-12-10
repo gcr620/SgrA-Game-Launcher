@@ -11,7 +11,8 @@ import pygame   # the library that draws the window and reads keyboard/mouse/con
 
 # We reuse the code we already wrote in the other files.
 from steam_scanner import scan_steam_games, find_steam_folder
-from covers import add_covers, CoverDownloader
+from covers import (add_covers, CoverDownloader, RequestWorker, find_local_hires,
+                    needs_hires_download, download_hires)
 from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
                   default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
@@ -666,12 +667,14 @@ def draw_detail_page(screen, fonts, detail, game, original, stats_text, state):
     box_height = min(box_height, int(box_width * 3 / 2))
     box = pygame.Rect(margin, top, box_width, box_height)
     if original is not None:
-        if cache.get("cover_key") != box.size:
+        # Resized again only if the box or the image changed (the high resolution
+        # cover may arrive while the page is open).
+        if cache.get("cover_key") != (box.size, id(original)):
             image_width, image_height = original.get_size()
             ratio = min(box.width / image_width, box.height / image_height)
             size = (max(1, int(image_width * ratio)), max(1, int(image_height * ratio)))
             cache["cover"] = pygame.transform.smoothscale(original, size)
-            cache["cover_key"] = box.size
+            cache["cover_key"] = (box.size, id(original))
         cover = cache["cover"]
         screen.blit(cover, (box.x + (box.width - cover.get_width()) // 2, box.y))
     else:
@@ -868,6 +871,10 @@ def run():
     detail = None
     details_info = {}                  # appid -> details, "loading" or None (failed)
     details_loader = DetailsLoader()
+    # The big cover of the detail page uses the high resolution image (1200x1800):
+    # the normal one would be enlarged and look blurry. appid -> image, "loading" or None.
+    hires = {}
+    hires_worker = RequestWorker(download_hires)
     play_rect = None                   # where the Play button is (for clicks)
     detail_area = None                 # where the description is (for dragging it)
     # Fonts, tiles, title, search box and badge depend on the scale of the window:
@@ -965,6 +972,24 @@ def run():
         # Descriptions arrived from the Steam Store since the last frame.
         for appid, details in details_loader.finished():
             details_info[appid] = details    # None = not available
+
+        # High resolution covers downloaded in the background.
+        for appid, path in hires_worker.finished():
+            hires[appid] = load_cover_original(path) if path else None
+
+        # Detail page: find its high resolution cover once (Steam cache first, then
+        # a background download). Until it arrives, the normal cover is used.
+        if detail is not None:
+            appid = games[detail["game"]].get("appid")
+            if appid not in hires:
+                path = find_local_hires(appid, steam_folder)
+                if path is not None:
+                    hires[appid] = load_cover_original(path)
+                elif needs_hires_download(appid):
+                    hires[appid] = "loading"
+                    hires_worker.request(appid)
+                else:
+                    hires[appid] = None
 
         # Detail page: the right stick scrolls the description smoothly while held.
         if detail is not None:
@@ -2168,9 +2193,11 @@ def run():
             stats_text = "   ·   ".join(part for part in (format_playtime(stats.get("minutes", 0)),
                                                          format_last_played(stats.get("last_played", 0)))
                                          if part)
-            play_rect, detail_area = draw_detail_page(screen, fonts, detail, game,
-                                                      originals[detail["game"]], stats_text,
-                                                      details_info.get(game.get("appid")))
+            big_cover = hires.get(game.get("appid"))
+            if not isinstance(big_cover, pygame.Surface):
+                big_cover = originals[detail["game"]]     # no high resolution (yet): the normal one
+            play_rect, detail_area = draw_detail_page(screen, fonts, detail, game, big_cover,
+                                                      stats_text, details_info.get(game.get("appid")))
         else:
             play_rect, detail_area = None, None
 

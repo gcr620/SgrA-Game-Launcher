@@ -75,7 +75,7 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `main.py` | Starts the program; contains `launch_game()` used by the window. |
 | `steam_scanner.py` | Finds Steam, its library folders and installed games; starts Steam games. |
 | `library_storage.py` | Saves the game list to `games.json`. |
-| `covers.py` | Covers: `find_local_cover` (our folder / Steam cache, no internet), `download_cover` (temp file + rename, `.none` marker), `add_covers` (local only, returns what to download), `CoverDownloader` (background thread). |
+| `covers.py` | Covers (also high resolution `_2x` for the detail page, `RequestWorker`): `find_local_cover` (our folder / Steam cache, no internet), `download_cover` (temp file + rename, `.none` marker), `add_covers` (local only, returns what to download), `CoverDownloader` (background thread). |
 | `play_stats.py` | Hours played / last played from Steam's `userdata/<user>/config/localconfig.vdf` (user from `loginusers.vdf` "MostRecent"); small VDF parser; `format_playtime`, `format_last_played`. |
 | `game_details.py` | Detail page data: Steam Store `appdetails` (English, `LANGUAGE`), `html_to_blocks` (HTML → heading/paragraph/bullet), saved copies in `details/`, `DetailsLoader` (background thread). |
 | `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
@@ -122,6 +122,9 @@ Data files are written next to the scripts (`os.path.dirname(os.path.abspath(__f
 - Opens with R3 / I / the "i" badge (left of "+" on the selected tile); A/Enter or a tap on the green
   Play button launches; B/Esc/R3/I closes; Up/Down, right stick (axis 3, continuous), wheel and finger
   drag scroll the description; Y/F toggles the favourite.
+- The big cover uses the **high resolution** image (`find_local_hires`: Steam cache `library_600x900_2x.jpg`,
+  else `download_hires` in the background via `RequestWorker`, saved as `covers/<appid>_2x.jpg`); the normal
+  600x900 cover is shown until it arrives (it would look blurry when enlarged).
 - Layout: cover on the left (2:3, max 40% of the width), name, Play, hours/last played, then the short
   description and "About this game" (Store text, scrollable with a thin bar).
 - Description from `details_info[appid]`: details dict, "loading" or None (not available). First from
