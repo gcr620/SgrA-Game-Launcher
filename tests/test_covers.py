@@ -125,5 +125,44 @@ class BackgroundDownloaderTests(CoversTestCase):
         self.assertEqual(results, [(5, None)])
 
 
+class HighResolutionTests(CoversTestCase):
+    def test_high_resolution_cover_from_the_steam_cache(self):
+        steam = os.path.join(self.temp.name, "Steam")
+        cache = os.path.join(steam, "appcache", "librarycache", "20", "abc")
+        os.makedirs(cache)
+        with open(os.path.join(cache, "library_600x900.jpg"), "wb") as f:
+            f.write(b"small")
+        self.assertIsNone(covers.find_local_hires("20", steam))   # only the small one exists
+        with open(os.path.join(cache, "library_600x900_2x.jpg"), "wb") as f:
+            f.write(b"big")
+        path = covers.find_local_hires("20", steam)
+        self.assertEqual(path, os.path.join(self.folder, "20_2x.jpg"))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"big")
+
+    def test_download_high_resolution_cover(self):
+        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(b"big")) as urlopen:
+            path = covers.download_hires("30")
+        self.assertIn("library_600x900_2x.jpg", urlopen.call_args[0][0].full_url)
+        self.assertEqual(path, os.path.join(self.folder, "30_2x.jpg"))
+        self.assertEqual(covers.find_local_hires("30", None), path)
+
+    def test_no_high_resolution_online_is_remembered(self):
+        with mock.patch("urllib.request.urlopen", side_effect=not_found):
+            self.assertIsNone(covers.download_hires("40"))
+        self.assertFalse(covers.needs_hires_download("40"))
+        self.assertTrue(covers.needs_download("40"))       # the normal cover is not affected
+
+    def test_request_worker(self):
+        worker = covers.RequestWorker(lambda appid: appid + "!")
+        worker.request("50")
+        results = []
+        deadline = time.time() + 5
+        while not results and time.time() < deadline:
+            results += worker.finished()
+            time.sleep(0.01)
+        self.assertEqual(results, [("50", "50!")])
+
+
 if __name__ == "__main__":
     unittest.main()

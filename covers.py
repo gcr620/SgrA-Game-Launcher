@@ -61,6 +61,15 @@ def find_in_steam_cache(appid, steam_folder):
     return None
 
 
+# The high resolution cover (1200x1800), used by the detail page where the cover
+# is big: the normal one (600x900) would be enlarged and look blurry there.
+HIRES_CACHE_NAME = "library_600x900_2x.jpg"
+HIRES_URLS = [
+    "https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900_2x.jpg",
+    "https://cdn.akamai.steamstatic.com/steam/apps/{appid}/library_600x900_2x.jpg",
+]
+
+
 def cover_paths(appid):
     """Returns the paths used for a game: its cover file and its "no cover" marker."""
     cover_path = os.path.join(COVERS_FOLDER, appid + ".jpg")
@@ -102,17 +111,60 @@ def needs_download(appid):
 
 
 def download_cover(appid):
-    """Downloads the cover of a game from the internet and returns its path, or None.
-    The file is first written with a temporary name and renamed only at the end,
-    so a download stopped half way never leaves a broken image."""
-    os.makedirs(COVERS_FOLDER, exist_ok=True)
+    """Downloads the normal cover of a game from the internet and returns its path, or None."""
     cover_path, missing_path = cover_paths(appid)
+    return download_image(appid, COVER_URLS, cover_path, missing_path)
+
+
+def hires_paths(appid):
+    """The paths of the high resolution cover of a game and of its "none" marker."""
+    return (os.path.join(COVERS_FOLDER, appid + "_2x.jpg"),
+            os.path.join(COVERS_FOLDER, appid + "_2x.none"))
+
+
+def find_local_hires(appid, steam_folder=None):
+    """Returns the high resolution cover if it is already on this computer (our folder
+    or the Steam cache), or None. Never uses the internet."""
+    os.makedirs(COVERS_FOLDER, exist_ok=True)
+    hires_path, _missing = hires_paths(appid)
+    if os.path.exists(hires_path):
+        return hires_path
+    if steam_folder is None:
+        return None
+    game_folder = os.path.join(steam_folder, "appcache", "librarycache", appid)
+    for folder, _subfolders, files in os.walk(game_folder):
+        if HIRES_CACHE_NAME in files:
+            try:
+                shutil.copyfile(os.path.join(folder, HIRES_CACHE_NAME), hires_path)
+                return hires_path
+            except OSError:
+                return os.path.join(folder, HIRES_CACHE_NAME)
+    return None
+
+
+def needs_hires_download(appid):
+    """False when we already know that the game has no high resolution cover online."""
+    return not os.path.exists(hires_paths(appid)[1])
+
+
+def download_hires(appid):
+    """Downloads the high resolution cover of a game and returns its path, or None."""
+    hires_path, missing_path = hires_paths(appid)
+    return download_image(appid, HIRES_URLS, hires_path, missing_path)
+
+
+def download_image(appid, url_templates, cover_path, missing_path):
+    """Downloads an image of a game, trying the addresses in order, and returns its
+    path or None. The file is first written with a temporary name and renamed only
+    at the end, so a download stopped half way never leaves a broken image.
+    If every address answers "not found", the marker file is written."""
+    os.makedirs(COVERS_FOLDER, exist_ok=True)
     temporary_path = cover_path + ".part"
 
     # True while every address answered "not found" (error 404).
     all_not_found = True
 
-    for url_template in COVER_URLS:
+    for url_template in url_templates:
         url = url_template.format(appid=appid)  # put the game number in the address
         try:
             # We introduce ourselves with a name, some servers require it.
@@ -204,3 +256,39 @@ class CoverDownloader:
     def done(self):
         """True when the worker has finished the whole list."""
         return not self.thread.is_alive() and self.results.empty()
+
+
+class RequestWorker:
+    """A background worker that runs function(appid) for every request, one at a
+    time, without blocking the window. Used for the high resolution covers of the
+    detail page. The window calls request(appid) and, at every frame, finished()."""
+
+    def __init__(self, function):
+        self.function = function
+        self.requests = queue.Queue()
+        self.results = queue.Queue()
+        self.thread = threading.Thread(target=self.work, daemon=True)   # stops with SgrA
+        self.thread.start()
+
+    def request(self, appid):
+        """Asks the worker to run the function for this game."""
+        self.requests.put(appid)
+
+    def work(self):
+        """Waits for requests forever and reports every result."""
+        while True:
+            appid = self.requests.get()
+            try:
+                result = self.function(appid)
+            except Exception:
+                result = None   # never let one bad request stop the worker
+            self.results.put((appid, result))
+
+    def finished(self):
+        """Returns the results ready since the last call, as (appid, result). Never waits."""
+        ready = []
+        while True:
+            try:
+                ready.append(self.results.get_nowait())
+            except queue.Empty:
+                return ready

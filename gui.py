@@ -11,12 +11,14 @@ import pygame   # the library that draws the window and reads keyboard/mouse/con
 
 # We reuse the code we already wrote in the other files.
 from steam_scanner import scan_steam_games, find_steam_folder
-from covers import add_covers, CoverDownloader
+from covers import (add_covers, CoverDownloader, RequestWorker, find_local_hires,
+                    needs_hires_download, download_hires)
 from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
                   default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
 from main import launch_game
 from play_stats import load_play_stats, format_playtime, format_last_played
+from game_details import DetailsLoader, load_saved_details
 from text_tools import fold_text
 import keyboard as osk   # the on-screen keyboard ("osk"), for touch and controller
 import layout            # makes every size grow with the window (see layout.py)
@@ -50,6 +52,7 @@ SLIDE_SPEED = 0.3           # how fast tabs glide to their place (0 = never, 1 =
 EDGE_SCROLL_ZONE = 50       # while dragging, this close to the edge of the tabs the strip scrolls
 EDGE_SCROLL_SPEED = 10      # pixels the strip scrolls at every frame in that case
 TOAST_MILLISECONDS = 2200   # how long the small messages stay on screen
+DETAIL_SCROLL_STEP = 60     # detail page: how far one press (or wheel step) scrolls the text
 
 # Colors are written as (red, green, blue), each number from 0 to 255.
 BACKGROUND = (18, 18, 24)
@@ -64,6 +67,7 @@ STAR_COLOR = (255, 200, 40)
 CHECK_COLOR = (110, 220, 140)
 ERROR_COLOR = (240, 110, 110)
 DANGER_COLOR = (190, 70, 70)
+PLAY_COLOR = (50, 160, 80)       # the green "Play" button of the detail page
 
 # The sizes we can use for the game names, from the biggest to the smallest.
 NAME_FONT_SIZES = (26, 22, 19, 16, 14)
@@ -78,6 +82,7 @@ BUTTON_TAB_PREVIOUS = 4   # LB: previous tab
 BUTTON_TAB_NEXT = 5       # RB: next tab
 BUTTON_START = 7          # Start (the "menu" button): options of the open custom tab
 BUTTON_EDIT = 6           # View (the small button left of the center): edit mode
+BUTTON_DETAILS = 9        # R3 (press the right stick): open the detail page of the game
 BUTTON_SEARCH = 8         # L3 (press the left stick): start searching,
                           # and uppercase on / off while the on-screen keyboard is open
 
@@ -581,6 +586,173 @@ def draw_dialog(screen, fonts, dialog, area=None):
     return {"box": box, "main": main_rect, "cancel": cancel_rect}
 
 
+def open_detail_page(game_index, game, details_info, loader):
+    """Opens the detail page of a game. Its description comes from the saved copy
+    (instant) or, the first time, it is asked to the background loader.
+    details_info remembers, for every appid: the details, "loading" or None (failed)."""
+    appid = game.get("appid")
+    if appid not in details_info:
+        saved = load_saved_details(appid)
+        if saved is not None:
+            details_info[appid] = saved
+        else:
+            details_info[appid] = "loading"
+            loader.request(appid)
+    # scroll = how far the description is scrolled; drag = finger/mouse dragging the text;
+    # cache = things prepared once (resized cover, wrapped lines) instead of at every frame.
+    return {"game": game_index, "scroll": 0.0, "drag": None, "cache": {}}
+
+
+def detail_lines(state, fonts, max_width):
+    """Prepares the lines of the description column, wrapped to max_width.
+    Returns a list of (font, color, indent, text, space_before, bullet)."""
+    text_font = fonts["text"]
+    heading_font = layout.font(24, bold=True)     # titles in bold, a bit bigger than the text
+    lines = []
+
+    def add(text, font, color, indent=0, space_before=0, bullet=False):
+        for number, line in enumerate(wrap_text(text, font, max_width - indent)):
+            first = number == 0
+            lines.append((font, color, indent, line, space_before if first else 0, bullet and first))
+
+    if state == "loading":
+        add("Loading description…", text_font, HINT_COLOR)
+    elif state is None:
+        add("Description not available (no internet, or no page on the Steam Store).",
+            text_font, HINT_COLOR)
+    else:
+        if state.get("short"):
+            add(state["short"], text_font, TEXT_COLOR)
+        about = state.get("about", [])
+        # Our own title, unless the Store text already starts with one ("About the Game").
+        if about and about[0][0] != "heading":
+            add("About this game", heading_font, TEXT_COLOR, space_before=px(28))
+        elif about:
+            about = [(about[0][0], about[0][1], "first")] + about[1:]
+        for kind, text, *first in about:
+            if kind == "heading":
+                add(text, heading_font, TEXT_COLOR, space_before=px(28) if first else px(20))
+            elif kind == "bullet":
+                add(text, text_font, (215, 215, 225), indent=px(26), space_before=px(6), bullet=True)
+            else:
+                add(text, text_font, (215, 215, 225), space_before=px(12))
+    return lines
+
+
+def draw_play_icon(surface, center, size, color):
+    """Draws the "play" triangle, pointing to the right."""
+    half = size / 2
+    points = [(center[0] - half * 0.7, center[1] - half), (center[0] - half * 0.7, center[1] + half),
+              (center[0] + half * 0.9, center[1])]
+    pygame.draw.polygon(surface, color, points)
+
+
+def draw_detail_page(screen, fonts, detail, game, original, stats_text, state):
+    """Draws the detail page of a game over the whole window: the cover on the
+    left; on the right the name, the green Play button, hours played and the
+    description, which can scroll. Returns the rectangles of the Play button and
+    of the description (for clicks and touches)."""
+    width, height = screen.get_size()
+    screen.fill(BACKGROUND)
+    cache = detail["cache"]
+
+    top = px(40)
+    bottom = height - px(BOTTOM_BAR) - px(10)
+    margin = px(48)
+
+    # The cover: as tall as possible, with the shape of a vertical cover (2:3),
+    # but never wider than 40% of the window. It is resized once, then reused.
+    box_height = bottom - top
+    box_width = min(int(box_height * 2 / 3), int(width * 0.4))
+    box_height = min(box_height, int(box_width * 3 / 2))
+    box = pygame.Rect(margin, top, box_width, box_height)
+    if original is not None:
+        # Resized again only if the box or the image changed (the high resolution
+        # cover may arrive while the page is open).
+        if cache.get("cover_key") != (box.size, id(original)):
+            image_width, image_height = original.get_size()
+            ratio = min(box.width / image_width, box.height / image_height)
+            size = (max(1, int(image_width * ratio)), max(1, int(image_height * ratio)))
+            cache["cover"] = pygame.transform.smoothscale(original, size)
+            cache["cover_key"] = (box.size, id(original))
+        cover = cache["cover"]
+        screen.blit(cover, (box.x + (box.width - cover.get_width()) // 2, box.y))
+    else:
+        # No cover: a dark tile with the name of the game.
+        pygame.draw.rect(screen, TILE_COLOR, box, border_radius=px(14))
+        font, lines = choose_layout(game["name"], fonts["names"], box.width - px(40), box.height)
+        y = box.centery - len(lines) * font.get_linesize() // 2
+        for line in lines:
+            label = font.render(line, True, TEXT_COLOR)
+            screen.blit(label, (box.centerx - label.get_width() // 2, y))
+            y += font.get_linesize()
+
+    # The right column.
+    x = box.right + px(40)
+    column_width = max(px(100), width - x - margin)
+    title = fonts["title"].render(layout.fit_text(game["name"], fonts["title"], column_width),
+                                  True, TEXT_COLOR)
+    screen.blit(title, (x, top))
+
+    # The green Play button, with a white border: A / Enter presses it.
+    play_rect = pygame.Rect(x, top + title.get_height() + px(18), px(240), px(70))
+    pygame.draw.rect(screen, PLAY_COLOR, play_rect, border_radius=px(14))
+    pygame.draw.rect(screen, TEXT_COLOR, play_rect.inflate(px(8), px(8)), width=px(3),
+                     border_radius=px(18))
+    play_label = fonts["names"][0].render("Play", True, TEXT_COLOR)
+    icon_size = px(26)
+    content_width = icon_size + px(14) + play_label.get_width()
+    left = play_rect.centerx - content_width // 2
+    draw_play_icon(screen, (left + icon_size // 2, play_rect.centery), icon_size, TEXT_COLOR)
+    screen.blit(play_label, (left + icon_size + px(14), play_rect.centery - play_label.get_height() // 2))
+
+    # Hours played and last played.
+    stats_label = fonts["text"].render(stats_text, True, HINT_COLOR)
+    stats_y = play_rect.bottom + px(20)
+    screen.blit(stats_label, (x, stats_y))
+
+    # The description: prepared once for this width, then drawn moved by "scroll".
+    area = pygame.Rect(x, stats_y + stats_label.get_height() + px(26), column_width,
+                       max(0, bottom - (stats_y + stats_label.get_height() + px(26))))
+    state_tag = state if isinstance(state, str) or state is None else id(state)
+    key = (area.width, layout.get_scale(), state_tag)
+    if cache.get("lines_key") != key:
+        cache["lines"] = detail_lines(state, fonts, area.width - px(14))
+        cache["lines_key"] = key
+    lines = cache["lines"]
+    content_height = sum(space + font.get_linesize() for font, _c, _i, _t, space, _b in lines)
+    max_scroll = max(0, content_height - area.height)
+    detail["scroll"] = max(0.0, min(detail["scroll"], float(max_scroll)))   # stay inside the text
+
+    screen.set_clip(area)
+    y = area.y - round(detail["scroll"])
+    for font, color, indent, text, space, bullet in lines:
+        y += space
+        if y + font.get_linesize() >= area.y and y <= area.bottom:   # draw only what is visible
+            if bullet:
+                pygame.draw.circle(screen, color, (x + indent - px(14), y + font.get_linesize() // 2),
+                                   px(3))
+            screen.blit(font.render(text, True, color), (x + indent, y))
+        y += font.get_linesize()
+    screen.set_clip(None)
+
+    # A thin bar on the right shows where we are in a long text.
+    if max_scroll > 0 and area.height > 0:
+        bar_height = max(px(30), area.height * area.height // content_height)
+        bar_y = area.y + (area.height - bar_height) * detail["scroll"] / max_scroll
+        pygame.draw.rect(screen, BOX_BORDER, (area.right - px(5), area.y, px(4), area.height),
+                         border_radius=px(2))
+        pygame.draw.rect(screen, HINT_COLOR, (area.right - px(5), bar_y, px(4), bar_height),
+                         border_radius=px(2))
+
+    # Help text at the bottom.
+    hint = layout.fit_text("Enter/A: play | Esc/B or R3/I: back | Up/Down, right stick, wheel or drag: "
+                           "scroll | F/Y: favorite", fonts["small"], width - 2 * px(GAP))
+    hint_label = fonts["small"].render(hint, True, HINT_COLOR)
+    screen.blit(hint_label, (px(GAP), height - hint_label.get_height() - px(10)))
+    return play_rect, area
+
+
 def make_fonts():
     """Creates the fonts for the current scale, kept together in a "dictionary".
     Called again every time the scale changes (the fonts must grow with the window)."""
@@ -693,6 +865,18 @@ def run():
     downloading = {position for position, _appid in to_download}   # tiles still waiting
     downloader = CoverDownloader(to_download)
     downloader.start()
+
+    # The detail page of a game (None when it is closed) and its descriptions,
+    # downloaded in the background from the Steam Store the first time.
+    detail = None
+    details_info = {}                  # appid -> details, "loading" or None (failed)
+    details_loader = DetailsLoader()
+    # The big cover of the detail page uses the high resolution image (1200x1800):
+    # the normal one would be enlarged and look blurry. appid -> image, "loading" or None.
+    hires = {}
+    hires_worker = RequestWorker(download_hires)
+    play_rect = None                   # where the Play button is (for clicks)
+    detail_area = None                 # where the description is (for dragging it)
     # Fonts, tiles, title, search box and badge depend on the scale of the window:
     # they are prepared at the start of the first frame, and again when it changes.
     scale_ready = False
@@ -732,6 +916,7 @@ def run():
     tile_rects = {}
     star_rects = {}
     add_rects = {}
+    info_rects = {}
     tab_rects = {}
     tab_area = pygame.Rect(0, 0, 0, 0)
     options_rect = None
@@ -784,6 +969,34 @@ def run():
             # The on-screen keyboard prepares its fonts now, so it opens smoothly.
             osk.warm_up(width, height)
 
+        # Descriptions arrived from the Steam Store since the last frame.
+        for appid, details in details_loader.finished():
+            details_info[appid] = details    # None = not available
+
+        # High resolution covers downloaded in the background.
+        for appid, path in hires_worker.finished():
+            hires[appid] = load_cover_original(path) if path else None
+
+        # Detail page: find its high resolution cover once (Steam cache first, then
+        # a background download). Until it arrives, the normal cover is used.
+        if detail is not None:
+            appid = games[detail["game"]].get("appid")
+            if appid not in hires:
+                path = find_local_hires(appid, steam_folder)
+                if path is not None:
+                    hires[appid] = load_cover_original(path)
+                elif needs_hires_download(appid):
+                    hires[appid] = "loading"
+                    hires_worker.request(appid)
+                else:
+                    hires[appid] = None
+
+        # Detail page: the right stick scrolls the description smoothly while held.
+        if detail is not None:
+            for joystick in controllers.values():
+                if joystick.get_numaxes() > 3 and abs(joystick.get_axis(3)) > 0.25:
+                    detail["scroll"] += joystick.get_axis(3) * px(20)
+
         # Covers downloaded in the background since the last frame: show them now.
         for position, path in downloader.finished():
             downloading.discard(position)
@@ -824,6 +1037,8 @@ def run():
             click_touch = False     # True if that click was a finger on the screen
             release = None          # position where the left button / finger was released
             right_click = None      # position of a right click
+            open_details = False    # ...open (or close) the detail page of the selected game?
+            wheel = 0               # mouse wheel: 1 = up, -1 = down
             pad_input = False       # True if this event comes from the controller
             pad_button = None       # the controller button pressed now (its number)
             pad_release = None      # the controller button released now (its number)
@@ -894,6 +1109,8 @@ def run():
                         delete_key = True
                     elif event.unicode == "/":
                         start_search = True
+                    elif event.key == pygame.K_i:
+                        open_details = True
                     elif event.key == pygame.K_e:
                         edit_toggle = True
                     elif event.key == pygame.K_f:
@@ -922,7 +1139,13 @@ def run():
                 elif event.button == 3:
                     right_click = event.pos
 
+            elif event.type == pygame.MOUSEWHEEL:
+                wheel = event.y
+
             elif event.type == pygame.MOUSEMOTION:
+                # Detail page: dragging the description with the finger scrolls it.
+                if detail is not None and detail["drag"] is not None:
+                    detail["scroll"] = detail["drag"]["scroll"] - (event.pos[1] - detail["drag"]["y"])
                 # The pointer (or the finger) moved: if a tab is held, it follows.
                 if drag is not None:
                     drag["pos"] = event.pos
@@ -936,6 +1159,8 @@ def run():
 
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 release = event.pos
+                if detail is not None:
+                    detail["drag"] = None          # the finger left the description
                 # The pointer (or the finger) was released: the tab lands in its new place.
                 if drag is not None:
                     if drag["active"] and 2 <= drag["number"] < plus_index:
@@ -1005,6 +1230,8 @@ def run():
                     edit_toggle = True
                 elif event.button == BUTTON_SEARCH:
                     start_search = True
+                elif event.button == BUTTON_DETAILS:
+                    open_details = True
 
             elif event.type == pygame.JOYBUTTONUP:
                 pad_input = True
@@ -1285,6 +1512,28 @@ def run():
                         # The last row: create a new tab for this game.
                         dialog = new_dialog(custom_tabs, panel_game)
 
+            # ===== 3b) The detail page of a game =====
+            elif detail is not None:
+                game = games[detail["game"]]
+                if back or open_details:
+                    detail = None                  # B / Esc / R3 / I: back to the games
+                elif confirm:
+                    launch_game(game)              # A / Enter: the Play button
+                else:
+                    if direction == "down":
+                        detail["scroll"] += px(DETAIL_SCROLL_STEP)
+                    elif direction == "up":
+                        detail["scroll"] -= px(DETAIL_SCROLL_STEP)
+                    if wheel:
+                        detail["scroll"] -= wheel * px(DETAIL_SCROLL_STEP)
+                    if toggle_fav:
+                        toggle_favorite(favorites, game)
+                    if click is not None:
+                        if play_rect is not None and play_rect.collidepoint(click):
+                            launch_game(game)
+                        elif detail_area is not None and detail_area.collidepoint(click):
+                            detail["drag"] = {"y": click[1], "scroll": detail["scroll"]}
+
             # ===== 4) Normal use =====
             else:
                 # The custom tab that is open now (None if the open tab is not a custom one).
@@ -1439,7 +1688,14 @@ def run():
                             dialog = new_dialog(custom_tabs, None)
                             handled = True
 
-                        # c) the "+" badge, then the star...
+                        # c) the "i" badge (detail page), the "+" badge, then the star...
+                        if not handled and not edit_mode:
+                            for position, rect in info_rects.items():
+                                if rect.collidepoint(click):
+                                    selected = position
+                                    detail = open_detail_page(visible[position], games[visible[position]],
+                                                              details_info, details_loader)
+                                    handled = True
                         if not handled and not edit_mode:
                             for position, rect in add_rects.items():
                                 if rect.collidepoint(click):
@@ -1472,6 +1728,9 @@ def run():
                         panel_game = visible[selected]
                         panel_row = 0
                         panel_open = True
+                    if open_details and not (searching or search_focus) and detail is None:
+                        detail = open_detail_page(visible[selected], games[visible[selected]],
+                                                  details_info, details_loader)
                 elif current_tab == plus_index and confirm and dialog is None:
                     dialog = new_dialog(custom_tabs, None)   # Enter / A on the "+" page
 
@@ -1764,6 +2023,7 @@ def run():
         tile_rects.clear()
         star_rects.clear()
         add_rects.clear()
+        info_rects.clear()
         new_tab_rect = None
 
         if current_tab == plus_index:
@@ -1870,6 +2130,14 @@ def run():
                               px(14), TEXT_COLOR)
                     add_rects[position] = pygame.Rect(plus_x - px(2), badge_y - px(4),
                                                       px(BADGE_SIZE) + px(4), px(BADGE_SIZE) + px(8))
+                    # ...and an "i" that opens the detail page of the game.
+                    info_x = plus_x - px(BADGE_SIZE) - px(6)
+                    screen.blit(badge, (info_x, badge_y))
+                    info_label = layout.font(22, bold=True).render("i", True, TEXT_COLOR)
+                    screen.blit(info_label, (info_x + (px(BADGE_SIZE) - info_label.get_width()) // 2,
+                                             badge_y + (px(BADGE_SIZE) - info_label.get_height()) // 2))
+                    info_rects[position] = pygame.Rect(info_x - px(2), badge_y - px(4),
+                                                       px(BADGE_SIZE) + px(4), px(BADGE_SIZE) + px(8))
 
                 # e2) The cover is still downloading: three animated dots.
                 if game_index in downloading and tile["image"] is None:
@@ -1906,7 +2174,7 @@ def run():
             screen.blit(details_label, (px(GAP) + name_label.get_width(), text_y))
 
         # Help text at the bottom (a custom tab has a few extra commands).
-        hint_text = ("Enter/A: launch | F/Y: favorite | X/right-click: add to tab"
+        hint_text = ("Enter/A: launch | I/R3: info | F/Y: favorite | X/right-click: add to tab"
                      " | LB/RB/Tab: change tab | E/View: edit tabs | / or L3: search | Esc/B: back")
         if 2 <= current_tab < plus_index:
             hint_text = hint_text.replace("/ or L3: search", "Start/F2/Del: edit tab")
@@ -1917,6 +2185,21 @@ def run():
         hint_text = layout.fit_text(hint_text, small_font, width - 2 * px(GAP))
         hint = small_font.render(hint_text, True, HINT_COLOR)
         screen.blit(hint, (px(GAP), height - hint.get_height() - px(10)))
+
+        # The detail page covers the whole window.
+        if detail is not None:
+            game = games[detail["game"]]
+            stats = play_stats.get(game.get("appid"), {})
+            stats_text = "   ·   ".join(part for part in (format_playtime(stats.get("minutes", 0)),
+                                                         format_last_played(stats.get("last_played", 0)))
+                                         if part)
+            big_cover = hires.get(game.get("appid"))
+            if not isinstance(big_cover, pygame.Surface):
+                big_cover = originals[detail["game"]]     # no high resolution (yet): the normal one
+            play_rect, detail_area = draw_detail_page(screen, fonts, detail, game, big_cover,
+                                                      stats_text, details_info.get(game.get("appid")))
+        else:
+            play_rect, detail_area = None, None
 
         # The panels and windows are drawn on top of everything.
         if panel_open:

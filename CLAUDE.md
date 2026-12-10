@@ -43,7 +43,8 @@ Done so far:
 - Phase 4: pygame window with a game grid, long names wrapped, controller and keyboard navigation,
   touch (two taps launch a game: the first tap selects it).
 - Phase 6 (covers): vertical covers for every game, including recent games via Steam's local cache;
-  missing covers downloaded in the background; info line with hours played and last played (in review).
+  missing covers downloaded in the background; info line with hours played and last played;
+  detail page of a game (in review).
 - Phase 7 (organisation), done: search by name, favourites (`favorites.json`), favourites filter,
   custom tabs (create, rename, delete, add/remove games, save to `tabs.json`), LB/RB to change tab,
   text fields with key repeat and cursor movement, edit mode with a pencil button to reorder tabs
@@ -61,7 +62,8 @@ Next work, in order:
 7. Phase 10: fast start, packaging as `.exe`, test on ROG Ally, Smart App Control check.
    Phase 11: options screen (`settings.json`): interface size, start full screen, show help bar,
    controller vibration, on-screen keyboard options, download missing covers automatically,
-   show hours played / last played.
+   show hours played / last played, A on the home launches or opens the detail page,
+   description language.
 8. Linux / Steam Deck support (see "Known limitations").
 
 The roadmap is also kept as an interactive page in the owner's Claude project (not in this repo).
@@ -73,8 +75,9 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `main.py` | Starts the program; contains `launch_game()` used by the window. |
 | `steam_scanner.py` | Finds Steam, its library folders and installed games; starts Steam games. |
 | `library_storage.py` | Saves the game list to `games.json`. |
-| `covers.py` | Covers: `find_local_cover` (our folder / Steam cache, no internet), `download_cover` (temp file + rename, `.none` marker), `add_covers` (local only, returns what to download), `CoverDownloader` (background thread). |
+| `covers.py` | Covers (also high resolution `_2x` for the detail page, `RequestWorker`): `find_local_cover` (our folder / Steam cache, no internet), `download_cover` (temp file + rename, `.none` marker), `add_covers` (local only, returns what to download), `CoverDownloader` (background thread). |
 | `play_stats.py` | Hours played / last played from Steam's `userdata/<user>/config/localconfig.vdf` (user from `loginusers.vdf` "MostRecent"); small VDF parser; `format_playtime`, `format_last_played`. |
+| `game_details.py` | Detail page data: Steam Store `appdetails` (English, `LANGUAGE`), `html_to_blocks` (HTML → heading/paragraph/bullet), saved copies in `details/`, `DetailsLoader` (background thread). |
 | `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
 | `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
 | `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
@@ -83,7 +86,7 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `text_tools.py` | `fold_text()`: removes accents and case, so the search ignores them ("pokemon" finds "Pokémon"). |
 | `tests/` | Automatic tests (`unittest`), run with `python -m unittest discover -s tests`. Must not import `gui.py`. |
 | `test.py` | Very first test script from Phase 0. May be obsolete. |
-| `.gitignore` | Must ignore `games.json`, `favorites.json`, `tabs.json`, `covers/`, `__pycache__/`. |
+| `.gitignore` | Must ignore `games.json`, `favorites.json`, `tabs.json`, `covers/`, `details/`, `__pycache__/`. |
 
 Data files are written next to the scripts (`os.path.dirname(os.path.abspath(__file__))`).
 
@@ -111,6 +114,21 @@ Data files are written next to the scripts (`os.path.dirname(os.path.abspath(__f
   Hidden in edit mode, on the "+" page and while the search box is in use or the keyboard is open.
 - Data from `play_stats.load_play_stats(steam_folder)` once at start. Steam writes it when a game or
   Steam closes, so a game being played is updated later. Texts in English like the rest of the UI.
+
+### Detail page
+
+- `detail` (None when closed) has the game index, `scroll`, a finger `drag` and a `cache` (resized cover,
+  wrapped lines) so nothing heavy is redone every frame. Priority: dialog > tab menu > panel > detail > normal.
+- Opens with R3 / I / the "i" badge (left of "+" on the selected tile); A/Enter or a tap on the green
+  Play button launches; B/Esc/R3/I closes; Up/Down, right stick (axis 3, continuous), wheel and finger
+  drag scroll the description; Y/F toggles the favourite.
+- The big cover uses the **high resolution** image (`find_local_hires`: Steam cache `library_600x900_2x.jpg`,
+  else `download_hires` in the background via `RequestWorker`, saved as `covers/<appid>_2x.jpg`); the normal
+  600x900 cover is shown until it arrives (it would look blurry when enlarged).
+- Layout: cover on the left (2:3, max 40% of the width), name, Play, hours/last played, then the short
+  description and "About this game" (Store text, scrollable with a thin bar).
+- Description from `details_info[appid]`: details dict, "loading" or None (not available). First from
+  the saved copy (`load_saved_details`), else requested to `DetailsLoader`.
 
 ### Main loop (`gui.py`, function `run()`)
 
@@ -156,6 +174,7 @@ Touch arrives as a left mouse button event.
 | View | Edit mode |
 | Start | Tab options (rename / delete) for the open custom tab |
 | L3 (button 8) | Start searching directly (on the on-screen keyboard: uppercase) |
+| R3 (button 9) | Open / close the detail page of the selected game (keyboard: I; touch: "i" badge) |
 | Up (first row of games) | Highlight the search box only (`search_focus`); then A / Enter opens it, Down or B goes back |
 
 While the on-screen keyboard is open the buttons change meaning:
@@ -244,7 +263,7 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
   touch and controller behaviour: the automatic tests cannot check the real screen and devices.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
 - Automatic tests: `python -m unittest discover -s tests` (keyboard, `layout.py`, `fold_text`, `covers.py`
-  with a fake internet, `play_stats.py` with fake Steam files).
+  with a fake internet, `play_stats.py` with fake Steam files, `game_details.py` with a fake Store).
 - A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
   was used to check the on-screen keyboard, the responsive layout at the target resolutions and F11
   (and earlier the tab drag). It is not in this repo.
