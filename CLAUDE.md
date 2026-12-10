@@ -129,7 +129,10 @@ Touch arrives as a left mouse button event.
 While the on-screen keyboard is open the buttons change meaning:
 A types the highlighted key (hold ~0.5 s for accents), X Backspace (repeats), Y space,
 LB/RB move the cursor, L3 toggles uppercase, Start confirms (Done), B closes the accents strip or the keyboard
-(search: keeps the text; New/Rename tab: Cancel). Directions move the highlighted key.
+(search: keeps the text and the search box stays highlighted, so A opens the keyboard again;
+New/Rename tab: Cancel). Done/Start in the search goes to the games (first result).
+While the search box is in use (typing or highlighted) no game is drawn as selected.
+Directions move the highlighted key.
 
 The Steam Controller, outside Steam, sends keyboard events (lizard mode). It is not yet
 recognised as a gamepad.

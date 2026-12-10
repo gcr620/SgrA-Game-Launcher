@@ -711,6 +711,7 @@ def run():
             delete_key = False      # ...delete the open custom tab (Delete key)?
             start_search = False    # ...start typing in the search box?
             leave_search = False    # ...stop typing in the search box?
+            back_to_box = False     # ...and keep the search box highlighted (B on the keyboard)?
             typed = ""              # a letter typed on the keyboard
             backspace = False       # the Backspace key
             delete_forward = False  # the Delete key inside a text field
@@ -1015,7 +1016,8 @@ def run():
                         confirm = True
                     elif action[0] == "close":
                         if searching:
-                            leave_search = True   # search: close the keyboard, keep the text
+                            leave_search = True   # search: close the keyboard, keep the text,
+                            back_to_box = True    # and stay on the search box (A types again)
                         else:
                             back = True           # New / Rename tab: same as Cancel
 
@@ -1197,6 +1199,10 @@ def run():
                     if confirm or leave_search:
                         searching = False
                         confirm = False   # this Enter only stops the typing: it must not launch
+                        # B on the on-screen keyboard: the search box stays highlighted, so a
+                        # second A opens the keyboard again instead of launching a game.
+                        # Done / Start / Enter instead go to the games (the first result).
+                        search_focus = back_to_box
 
                 # "Up" from the first row of games only HIGHLIGHTS the search box: the
                 # keyboard does not open, so a push too many while scrolling is harmless.
@@ -1732,7 +1738,10 @@ def run():
                 is_favorite = game_key(game) in favorites
                 badge_x = x + TILE_WIDTH - BADGE_SIZE - 6
                 badge_y = y + 6
-                if is_favorite or position == selected:
+                # While the search box is in use (typing, or highlighted with the
+                # controller) no game looks selected: the user is working on the box.
+                game_selected = position == selected and not (searching or search_focus)
+                if is_favorite or game_selected:
                     screen.blit(badge, (badge_x, badge_y))
                     draw_star(screen, (badge_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
                               12, is_favorite)
@@ -1742,7 +1751,7 @@ def run():
 
                 # e) For the selected game, a "+" next to the star: it opens the
                 # panel "Add to tab" (useful with the touch screen).
-                if position == selected:
+                if game_selected:
                     plus_x = badge_x - BADGE_SIZE - 6
                     screen.blit(badge, (plus_x, badge_y))
                     draw_plus(screen, (plus_x + BADGE_SIZE // 2, badge_y + BADGE_SIZE // 2),
@@ -1750,9 +1759,8 @@ def run():
                     add_rects[position] = pygame.Rect(plus_x - 2, badge_y - 4,
                                                       BADGE_SIZE + 4, BADGE_SIZE + 8)
 
-                # f) A colored border around the selected tile
-                # (not while the search box is the highlighted thing).
-                if position == selected and not search_focus:
+                # f) A colored border around the selected tile.
+                if game_selected:
                     pygame.draw.rect(screen, SELECTED_COLOR, rect.inflate(16, 16),
                                      width=OUTLINE_WIDTH, border_radius=14)
 
