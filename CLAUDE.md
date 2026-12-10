@@ -14,6 +14,8 @@ Read it fully before making changes.
 - Changes reach `main` through **Pull Requests** (see "Git" below). The owner tests each PR
   on their machine and merges it only when it works.
 - Claude may ask the owner questions whenever a decision is theirs to make.
+- **Suggest settings while working:** whenever a feature could become a user option, propose it as
+  an entry of the future options screen. Add it to the roadmap (Phase 11) only after the owner approves.
 - Small Italian spelling corrections in the owner's messages are welcome, but never
   correct the code's English in a way that changes behaviour.
 
@@ -48,13 +50,15 @@ Done so far:
 
 Next work, in order:
 
-1. ~~On-screen keyboard~~ — done (in review): see "On-screen keyboard" below.
-2. Layout for small screens (7 inch, 1920×1080).
+1. ~~On-screen keyboard~~ — done: see "On-screen keyboard" below.
+2. ~~Layout for small screens~~ — done (in review): see "Responsive layout" below.
 3. Steam Controller recognised as a real gamepad (today it works as keyboard).
 4. Phase 5 (style, UI, UX) — the current screen is intentionally plain.
 5. Phase 8: Epic Games, GOG, EA App / Ubisoft Connect, Xbox / Microsoft Store, manual `.exe` games.
 6. Phase 9: non-installed Steam games (Steam Web API, "Install" button).
-7. Phase 10: settings screen, fast start, packaging as `.exe`, test on ROG Ally, Smart App Control check.
+7. Phase 10: fast start, packaging as `.exe`, test on ROG Ally, Smart App Control check.
+   Phase 11: options screen (`settings.json`): interface size, start full screen, show help bar,
+   controller vibration, on-screen keyboard options.
 8. Linux / Steam Deck support (see "Known limitations").
 
 The roadmap is also kept as an interactive page in the owner's Claude project (not in this repo).
@@ -71,6 +75,7 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
 | `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
 | `keyboard.py` | On-screen keyboard: layout, state, long-press accents, drawing. Returns actions, never edits text. |
+| `layout.py` | Responsive layout: `compute_scale()`, `set_scale()`, `px()`, scaled `font()`, `fit_text()` ("…"). |
 | `text_tools.py` | `fold_text()`: removes accents and case, so the search ignores them ("pokemon" finds "Pokémon"). |
 | `tests/` | Automatic tests (`unittest`), run with `python -m unittest discover -s tests`. Must not import `gui.py`. |
 | `test.py` | Very first test script from Phase 0. May be obsolete. |
@@ -79,6 +84,22 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 Data files are written next to the scripts (`os.path.dirname(os.path.abspath(__file__))`).
 
 ## Architecture notes
+
+### Responsive layout (`layout.py`)
+
+- Every size in `gui.py` is a **reference size** for a 1280×780 window (scale 1.0) and must go through
+  `px()`, both for drawing and for click/touch rectangles. Never write raw pixel numbers in drawing code.
+- Fonts come from `layout.font(size)` (cached per real size) via `make_fonts()`; never `SysFont` directly.
+- `compute_scale(width, height)`: height / 780, limited by width / 1100 in narrow windows, minimum 0.6,
+  times `UI_SIZE` (future "interface size" option). 720p ≈ 0.92, 900p ≈ 1.15, 1080p ≈ 1.38.
+- At the top of each frame `layout.set_scale(...)` returns True when the scale changed: only then fonts,
+  tiles (`make_tiles()`: covers resized from the originals loaded once by `load_cover_original()`),
+  title, search box, badge and the keyboard fonts (`osk.warm_up()`) are rebuilt. Never every frame.
+- Texts that may not fit (controller name, help bar, edit banner) use `layout.fit_text()`.
+- Target resolutions checked: 1280×720, 1280×800, 1600×900, 1920×1080, 1920×1200 (and small windows).
+- SgrA starts **full screen** (`open_window(True)`, desktop resolution); **F11** switches to a resizable
+  window of `WINDOWED_RATIO` (80%) of the screen and back. `enable_dpi_awareness()` runs before
+  `pygame.init()` on Windows so the Windows scale (e.g. 150%) does not blur the image.
 
 ### Main loop (`gui.py`, function `run()`)
 
@@ -140,7 +161,7 @@ recognised as a gamepad.
 ### Keyboard
 
 Arrows move (Up from the first row highlights the search box, Enter opens it), Enter launches, Esc goes back, `/` starts search, `F` favourite, `A` add-to-tab panel,
-`E` edit mode, Tab / Shift+Tab change tab, F2 rename, Delete removes a custom tab, F11 full screen.
+`E` edit mode, Tab / Shift+Tab change tab, F2 rename, Delete removes a custom tab, F11 full screen ↔ window.
 
 ### Text input
 
@@ -162,7 +183,8 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
   top-right corner (`BUTTON_BADGES`: ⌫ X, Space Y, ←/→ LB/RB, ⇧ L3, Done Start). The hint line
   at the top only lists A and B, which have no key.
 - Text sizes grow with the key height (`font_sizes()`, ratios `LETTER_SIZE_RATIO`, `WORD_SIZE_RATIO`,
-  `HINT_SIZE_RATIO`): on the ROG Ally (keys 79 px tall) letters 43 px, "Space"/"Done" 33 px, hints 21 px.
+  `HINT_SIZE_RATIO`): on the ROG Ally at 1080p (keys 72 px tall) letters 43 px, "Space"/"Done" 33 px,
+  hints 21 px. Spaces and the maximum key width also grow with the window height (`REFERENCE_HEIGHT`).
 - When it appears it slides up from the bottom in `ANIMATION_MS = 150` ms (ease-out,
   `slide_offset()`). While it slides (`kb_animating`), every touch, click and controller input is
   thrown away, so nothing is typed by mistake; the physical keyboard still works (it hides the OSK).
@@ -196,9 +218,10 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 - Test the window by running `gui.py` (or the main entry point) and checking keyboard, mouse,
   touch and controller behaviour: the automatic tests cannot check the real screen and devices.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
-- Automatic tests: `python -m unittest discover -s tests` (keyboard logic, layout, `fold_text`).
+- Automatic tests: `python -m unittest discover -s tests` (keyboard logic and layout, `layout.py`, `fold_text`).
 - A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
-  was used to check the on-screen keyboard (and earlier the tab drag). It is not in this repo.
+  was used to check the on-screen keyboard, the responsive layout at the target resolutions and F11
+  (and earlier the tab drag). It is not in this repo.
 
 ## Git
 
