@@ -2,10 +2,16 @@
 # covers.py
 # Finds or downloads the cover images of the games and keeps them in a folder
 # next to this script, so each image is prepared only once.
+#
+# At start SgrA only uses the covers already on the computer (fast), so the
+# window opens at once. The missing covers are downloaded "in the background"
+# by CoverDownloader while the window is already open.
 # ------------------------------------------------------------
 
 import os
+import queue            # a safe "mailbox" to pass results from one thread to another
 import shutil           # tools to copy files
+import threading        # lets a second worker run at the same time as the window
 import urllib.request   # tools to download files from the internet
 import urllib.error     # the errors that can happen while downloading
 
@@ -55,16 +61,19 @@ def find_in_steam_cache(appid, steam_folder):
     return None
 
 
-def get_cover_path(appid, steam_folder=None):
-    """Returns the path of the cover image of a game.
-    It looks in our folder, then in the Steam cache, and only at the end
-    it downloads the image. Returns None if the game has no image."""
-    # Create the "covers" folder if it does not exist yet.
-    os.makedirs(COVERS_FOLDER, exist_ok=True)
-
+def cover_paths(appid):
+    """Returns the paths used for a game: its cover file and its "no cover" marker."""
     cover_path = os.path.join(COVERS_FOLDER, appid + ".jpg")
-    # A small marker file means: "we already checked, this game has no image".
+    # A small marker file means: "we already checked, this game has no image online".
     missing_path = os.path.join(COVERS_FOLDER, appid + ".none")
+    return cover_path, missing_path
+
+
+def find_local_cover(appid, steam_folder=None):
+    """Returns the cover of a game if it is already on this computer (in our folder
+    or in the Steam cache), or None. It never uses the internet, so it is fast."""
+    os.makedirs(COVERS_FOLDER, exist_ok=True)   # create the "covers" folder if needed
+    cover_path, missing_path = cover_paths(appid)
 
     # 1) We already have the image in our folder: nothing to do.
     if os.path.exists(cover_path):
@@ -83,11 +92,23 @@ def get_cover_path(appid, steam_folder=None):
             os.remove(missing_path)
         return cover_path
 
-    # 3) We already checked the internet and there is no image.
-    if os.path.exists(missing_path):
-        return None
+    return None
 
-    # 4) Last chance: download the image from the internet.
+
+def needs_download(appid):
+    """True if the cover of this game is worth downloading: False when we already
+    know that the game has no image online (the marker file exists)."""
+    return not os.path.exists(cover_paths(appid)[1])
+
+
+def download_cover(appid):
+    """Downloads the cover of a game from the internet and returns its path, or None.
+    The file is first written with a temporary name and renamed only at the end,
+    so a download stopped half way never leaves a broken image."""
+    os.makedirs(COVERS_FOLDER, exist_ok=True)
+    cover_path, missing_path = cover_paths(appid)
+    temporary_path = cover_path + ".part"
+
     # True while every address answered "not found" (error 404).
     all_not_found = True
 
@@ -99,9 +120,11 @@ def get_cover_path(appid, steam_folder=None):
             # Download the file (timeout=10: give up after 10 seconds).
             with urllib.request.urlopen(request, timeout=10) as response:
                 data = response.read()
-            # Save the downloaded bytes in a file. "wb" = write binary data.
-            with open(cover_path, "wb") as f:
+            # Save the downloaded bytes, then give the file its real name.
+            # "wb" = write binary data; os.replace renames in one single step.
+            with open(temporary_path, "wb") as f:
                 f.write(data)
+            os.replace(temporary_path, cover_path)
             return cover_path
         except urllib.error.HTTPError as error:
             # The server answered with an error. 404 means "this image does not exist".
@@ -119,10 +142,65 @@ def get_cover_path(appid, steam_folder=None):
     return None
 
 
+def get_cover_path(appid, steam_folder=None):
+    """Returns the cover of a game: from the computer, or downloaded (slow).
+    Kept for simple scripts: the window uses find_local_cover + CoverDownloader."""
+    local = find_local_cover(appid, steam_folder)
+    if local is not None or not needs_download(appid):
+        return local
+    return download_cover(appid)
+
+
 def add_covers(games, steam_folder=None):
-    """Adds to every game the key "cover": the path of its image (or None)."""
-    total = len(games)
-    for number, game in enumerate(games, start=1):
-        # This line shows the progress in the terminal.
-        print("Covers:", number, "/", total, "-", game["name"])
-        game["cover"] = get_cover_path(game["appid"], steam_folder)
+    """Adds to every game the key "cover": the path of its image on this computer
+    (or None). It does NOT download anything, so it is fast.
+    Returns the list of the games to download in the background, as pairs
+    (position in the list, appid)."""
+    to_download = []
+    for index, game in enumerate(games):
+        game["cover"] = find_local_cover(game["appid"], steam_folder)
+        if game["cover"] is None and needs_download(game["appid"]):
+            to_download.append((index, game["appid"]))
+    return to_download
+
+
+class CoverDownloader:
+    """Downloads missing covers in the background, one after the other, while the
+    window keeps working. The window asks finished() at every frame to get the
+    covers that are ready.
+
+    A "thread" is a second worker inside the same program: it waits for the
+    internet, so the window never has to."""
+
+    def __init__(self, to_download):
+        self.to_download = list(to_download)   # pairs (position, appid)
+        self.results = queue.Queue()            # the worker puts here (position, path)
+        # daemon=True: if SgrA is closed, this worker stops too (it does not keep it open).
+        self.thread = threading.Thread(target=self.work, daemon=True)
+
+    def start(self):
+        """Starts the worker."""
+        self.thread.start()
+
+    def work(self):
+        """What the worker does (in the background): download every cover in the list."""
+        for position, appid in self.to_download:
+            try:
+                path = download_cover(appid)
+            except Exception:
+                path = None   # never let one bad download stop the others
+            self.results.put((position, path))
+
+    def finished(self):
+        """Returns the covers finished since the last call, as pairs (position, path).
+        path is None if the game has no cover. It never waits."""
+        ready = []
+        while True:
+            try:
+                ready.append(self.results.get_nowait())
+            except queue.Empty:
+                return ready
+
+    def done(self):
+        """True when the worker has finished the whole list."""
+        return not self.thread.is_alive() and self.results.empty()

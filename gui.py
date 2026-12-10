@@ -11,7 +11,7 @@ import pygame   # the library that draws the window and reads keyboard/mouse/con
 
 # We reuse the code we already wrote in the other files.
 from steam_scanner import scan_steam_games, find_steam_folder
-from covers import add_covers
+from covers import add_covers, CoverDownloader
 from favorites import game_key, load_favorites, toggle_favorite
 from tabs import (MAX_TAB_NAME_LENGTH, load_tabs, create_tab, rename_tab, delete_tab,
                   default_tab_name, name_error, toggle_game, move_tab, move_tab_to)
@@ -590,28 +590,40 @@ def make_fonts():
     }
 
 
+def make_tile(game, original, fonts):
+    """Prepares how ONE tile will be drawn at the current scale: its image, and
+    the name (font and lines) if the tile needs it."""
+    image, mode = fit_cover(original)
+
+    if mode == "full":
+        # The cover already shows the title: no name to write.
+        area_top = 0
+        name_layout = None
+    else:
+        # No image: the name uses the whole tile.
+        # Wide image: the name uses the space below the image.
+        area_top = image.get_height() if mode == "top" else 0
+        area_height = px(TILE_HEIGHT) - area_top - 2 * px(TILE_PADDING)
+        text_width = px(TILE_WIDTH) - 2 * px(TILE_PADDING)
+        name_layout = choose_layout(game["name"], fonts["names"], text_width, area_height)
+
+    return {"image": image, "area_top": area_top, "layout": name_layout}
+
+
 def make_tiles(games, originals, fonts):
-    """Prepares how every tile will be drawn at the current scale: its image, and
-    the name (font and lines) if the tile needs it. Done once per scale, never at
+    """Prepares every tile at the current scale. Done once per scale, never at
     every frame, so the window stays fast."""
-    text_width = px(TILE_WIDTH) - 2 * px(TILE_PADDING)
-    tiles = []
-    for game, original in zip(games, originals):
-        image, mode = fit_cover(original)
+    return [make_tile(game, original, fonts) for game, original in zip(games, originals)]
 
-        if mode == "full":
-            # The cover already shows the title: no name to write.
-            area_top = 0
-            name_layout = None
-        else:
-            # No image: the name uses the whole tile.
-            # Wide image: the name uses the space below the image.
-            area_top = image.get_height() if mode == "top" else 0
-            area_height = px(TILE_HEIGHT) - area_top - 2 * px(TILE_PADDING)
-            name_layout = choose_layout(game["name"], fonts["names"], text_width, area_height)
 
-        tiles.append({"image": image, "area_top": area_top, "layout": name_layout})
-    return tiles
+def draw_loading_dots(surface, rect):
+    """Draws three small dots at the bottom of a tile, lighting up one after the
+    other: the cover of this game is being downloaded."""
+    lit = (pygame.time.get_ticks() // 300) % 3          # which dot is lit (changes every 0.3 s)
+    for number in range(3):
+        center = (rect.centerx + (number - 1) * px(14), rect.bottom - px(18))
+        color = TEXT_COLOR if number == lit else HINT_COLOR
+        pygame.draw.circle(surface, color, center, px(4))
 
 
 def make_badge():
@@ -654,9 +666,9 @@ def run():
     """Opens the window and keeps it alive until the user closes it."""
     games = sorted(scan_steam_games(), key=lambda game: game["name"].lower())
 
-    # Download (or find) the covers we do not have yet. The first time it can take
-    # a while (you can follow the progress in the terminal).
-    add_covers(games, find_steam_folder())
+    # Find the covers already on this computer (fast, no internet). The missing
+    # ones are downloaded in the background once the window is open.
+    to_download = add_covers(games, find_steam_folder())
 
     favorites = load_favorites()   # the set of favorite games saved last time
     custom_tabs = load_tabs()      # the custom tabs saved last time
@@ -670,6 +682,12 @@ def run():
     # The covers are loaded ONCE at their original size: when the window changes
     # size they are resized again from these originals, so they stay sharp.
     originals = [load_cover_original(game["cover"]) for game in games]
+
+    # The missing covers are downloaded by a second worker while the window is
+    # already open: each one appears in its tile as soon as it is ready.
+    downloading = {position for position, _appid in to_download}   # tiles still waiting
+    downloader = CoverDownloader(to_download)
+    downloader.start()
     # Fonts, tiles, title, search box and badge depend on the scale of the window:
     # they are prepared at the start of the first frame, and again when it changes.
     scale_ready = False
@@ -760,6 +778,14 @@ def run():
                                       px(SEARCH_WIDTH), px(BAR_HEIGHT))
             # The on-screen keyboard prepares its fonts now, so it opens smoothly.
             osk.warm_up(width, height)
+
+        # Covers downloaded in the background since the last frame: show them now.
+        for position, path in downloader.finished():
+            downloading.discard(position)
+            if path is not None:
+                games[position]["cover"] = path
+                originals[position] = load_cover_original(path)
+                tiles[position] = make_tile(games[position], originals[position], fonts)
 
         columns = max(1, (width - px(GAP)) // (px(TILE_WIDTH) + px(GAP)))
 
@@ -1839,6 +1865,10 @@ def run():
                               px(14), TEXT_COLOR)
                     add_rects[position] = pygame.Rect(plus_x - px(2), badge_y - px(4),
                                                       px(BADGE_SIZE) + px(4), px(BADGE_SIZE) + px(8))
+
+                # e2) The cover is still downloading: three animated dots.
+                if game_index in downloading and tile["image"] is None:
+                    draw_loading_dots(screen, rect)
 
                 # f) A colored border around the selected tile.
                 if game_selected:

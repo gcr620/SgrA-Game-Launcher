@@ -59,7 +59,7 @@ Next work, in order:
 6. Phase 9: non-installed Steam games (Steam Web API, "Install" button).
 7. Phase 10: fast start, packaging as `.exe`, test on ROG Ally, Smart App Control check.
    Phase 11: options screen (`settings.json`): interface size, start full screen, show help bar,
-   controller vibration, on-screen keyboard options.
+   controller vibration, on-screen keyboard options, download missing covers automatically.
 8. Linux / Steam Deck support (see "Known limitations").
 
 The roadmap is also kept as an interactive page in the owner's Claude project (not in this repo).
@@ -71,7 +71,7 @@ The roadmap is also kept as an interactive page in the owner's Claude project (n
 | `main.py` | Starts the program; contains `launch_game()` used by the window. |
 | `steam_scanner.py` | Finds Steam, its library folders and installed games; starts Steam games. |
 | `library_storage.py` | Saves the game list to `games.json`. |
-| `covers.py` | Finds and downloads cover images (`get_cover_path`, `find_in_steam_cache`, `add_covers`). |
+| `covers.py` | Covers: `find_local_cover` (our folder / Steam cache, no internet), `download_cover` (temp file + rename, `.none` marker), `add_covers` (local only, returns what to download), `CoverDownloader` (background thread). |
 | `favorites.py` | Favourite games (`game_key` = `platform:appid`, `load_favorites`, `toggle_favorite`). |
 | `tabs.py` | Custom tabs: load, save, create, rename, move, delete, add/remove games, name checks. |
 | `gui.py` | The whole window: drawing, mouse/touch/keyboard/controller input, dialogs, edit mode. |
@@ -215,7 +215,10 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 - **Windows Smart App Control** may block unsigned `.exe` files and some pygame-ce DLLs
   (an error once appeared as "criterio di controllo dell'applicazione"). Updating pygame-ce and Windows fixed it.
 - The grid's text and layout are plain on purpose; the visual style is for Phase 5.
-- Covers are downloaded when the window starts; moving that to background work is on the roadmap.
+- Covers: at start only local covers are used, so the window opens at once; missing ones are
+  downloaded by `CoverDownloader` (a daemon thread + `queue.Queue`). Each frame `gui.py` reads
+  `downloader.finished()` and rebuilds only that tile (`make_tile`); waiting tiles show three
+  animated dots (`draw_loading_dots`). Never touch pygame from the worker thread.
 
 ## Environment
 
@@ -230,7 +233,8 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 - Test the window by running `gui.py` (or the main entry point) and checking keyboard, mouse,
   touch and controller behaviour: the automatic tests cannot check the real screen and devices.
 - When a change touches `tabs.py` or `favorites.py`, check the saved JSON file after the change.
-- Automatic tests: `python -m unittest discover -s tests` (keyboard logic and layout, `layout.py`, `fold_text`).
+- Automatic tests: `python -m unittest discover -s tests` (keyboard, `layout.py`, `fold_text`, `covers.py`
+  with a fake internet).
 - A headless run of `gui.run()` with a fake `steam_scanner` and scripted touch/controller events
   was used to check the on-screen keyboard, the responsive layout at the target resolutions and F11
   (and earlier the tab drag). It is not in this repo.
