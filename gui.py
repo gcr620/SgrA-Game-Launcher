@@ -679,6 +679,7 @@ def run():
     was_typing = False        # was a text field open in the previous frame?
     kb_was_visible = False    # was the keyboard shown in the previous frame?
     kb_shown_at = 0           # when the keyboard appeared (milliseconds), for its slide-up animation
+    kb_hidden_at = None       # when the keyboard started to close (None = it is not closing)
     # A custom kind of event: the keyboard uses it to send actions that happen
     # with time (holding Backspace repeats it) or more than one at once.
     KEYBOARD_EVENT = pygame.event.custom_type()
@@ -903,6 +904,21 @@ def run():
 
             elif event.type == KEYBOARD_EVENT:
                 kb_actions.append(event.action)   # an action sent by the on-screen keyboard
+
+            # While the keyboard slides down (closing), touches, clicks and controller
+            # input are thrown away too: the games behind it are appearing again and
+            # a touch there could start a game that is not fully visible yet.
+            # (The physical keyboard keeps working.)
+            if (not kb_visible and kb_hidden_at is not None
+                    and osk.is_animating(pygame.time.get_ticks() - kb_hidden_at)):
+                click = right_click = release = None
+                if pad_input:
+                    pad_input = False
+                    pad_button = pad_release = None
+                    direction = None
+                    confirm = back = toggle_fav = open_panel = False
+                    edit_tab = edit_toggle = start_search = False
+                    tab_change = 0
 
             # --- The on-screen keyboard, when it is shown ---
             # Touches on it and controller buttons become keyboard presses, and the
@@ -1361,9 +1377,21 @@ def run():
             kb_visible = False
             osk.reset(kb)
         was_typing = typing_now
-        # The keyboard has just appeared: its slide-up animation starts now.
+        now = pygame.time.get_ticks()
+        closing = kb_hidden_at is not None and osk.is_animating(now - kb_hidden_at)
         if kb_visible and not kb_was_visible:
-            kb_shown_at = pygame.time.get_ticks()
+            # The keyboard has just appeared: its slide-up animation starts now...
+            kb_shown_at = now
+            if closing:
+                # ...but if it was still closing, it goes up again from where it is.
+                position = osk.closing_offset(now - kb_hidden_at, kb_panel.height)
+                kb_shown_at = now - osk.opening_elapsed_for_offset(position, kb_panel.height)
+            kb_hidden_at = None
+        elif kb_was_visible and not kb_visible:
+            # The keyboard has just been closed: its slide-down animation starts now,
+            # from where it is (it may still have been opening).
+            position = osk.slide_offset(now - kb_shown_at, kb_panel.height)
+            kb_hidden_at = now - osk.closing_elapsed_for_offset(position, kb_panel.height)
         kb_was_visible = kb_visible
         if kb_visible:
             # A key held down: Backspace repeats, a letter may open its accents.
@@ -1774,6 +1802,12 @@ def run():
                 kb_popup = []    # nothing can be touched while it moves
             else:
                 kb_popup = osk.draw_keyboard(screen, kb, kb_panel, kb_keys)
+        elif kb_hidden_at is not None and osk.is_animating(pygame.time.get_ticks() - kb_hidden_at):
+            # The keyboard was closed: it slides down out of the window.
+            offset = osk.closing_offset(pygame.time.get_ticks() - kb_hidden_at, kb_panel.height)
+            moved_keys = {position: rect.move(0, offset) for position, rect in kb_keys.items()}
+            osk.draw_keyboard(screen, kb, kb_panel.move(0, offset), moved_keys)
+            kb_popup = []
         else:
             kb_popup = []
 

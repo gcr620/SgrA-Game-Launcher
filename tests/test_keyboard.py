@@ -280,5 +280,38 @@ class SlideAnimationTests(unittest.TestCase):
         self.assertFalse(osk.is_animating(osk.ANIMATION_MS))
 
 
+class CloseAnimationTests(unittest.TestCase):
+    def test_starts_in_place_and_ends_hidden_below(self):
+        self.assertEqual(osk.closing_offset(0, 400), 0)
+        self.assertEqual(osk.closing_offset(osk.ANIMATION_MS, 400), 400)
+        self.assertEqual(osk.closing_offset(osk.ANIMATION_MS + 500, 400), 400)
+
+    def test_leaves_fast(self):
+        # It starts moving at once: at half of the time most of the way is done.
+        self.assertGreater(osk.closing_offset(osk.ANIMATION_MS // 2, 400), 300)
+
+    def test_always_goes_down_never_back(self):
+        offsets = [osk.closing_offset(ms, 400) for ms in range(0, osk.ANIMATION_MS + 1)]
+        self.assertEqual(offsets, sorted(offsets))
+
+    def test_reopening_continues_from_the_current_position(self):
+        # opening_elapsed_for_offset() is the opposite of slide_offset():
+        # it tells how far into the opening animation a given position is.
+        for elapsed in (0, 20, 75, 120, osk.ANIMATION_MS):
+            offset = osk.slide_offset(elapsed, 400)
+            found = osk.opening_elapsed_for_offset(offset, 400)
+            self.assertLessEqual(abs(osk.slide_offset(found, 400) - offset), 2)
+        self.assertEqual(osk.opening_elapsed_for_offset(400, 400), 0)
+        self.assertEqual(osk.opening_elapsed_for_offset(0, 400), osk.ANIMATION_MS)
+
+    def test_closing_while_opening_continues_from_the_current_position(self):
+        for elapsed in (0, 20, 75, 120, osk.ANIMATION_MS):
+            offset = osk.closing_offset(elapsed, 400)
+            found = osk.closing_elapsed_for_offset(offset, 400)
+            self.assertLessEqual(abs(osk.closing_offset(found, 400) - offset), 2)
+        self.assertEqual(osk.closing_elapsed_for_offset(0, 400), 0)
+        self.assertEqual(osk.closing_elapsed_for_offset(400, 400), osk.ANIMATION_MS)
+
+
 if __name__ == "__main__":
     unittest.main()

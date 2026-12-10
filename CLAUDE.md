@@ -163,6 +163,10 @@ editing action (typing, Backspace, Delete, cursor left/right/home/end) and retur
 - When it appears it slides up from the bottom in `ANIMATION_MS = 150` ms (ease-out,
   `slide_offset()`). While it slides (`kb_animating`), every touch, click and controller input is
   thrown away, so nothing is typed by mistake; the physical keyboard still works (it hides the OSK).
+- When it closes it slides down in the same time (`closing_offset()`, `kb_hidden_at`), and touch/
+  controller input is thrown away again until it is gone. Opened while closing (or closed while
+  opening), it continues from its current position (`opening_elapsed_for_offset()`,
+  `closing_elapsed_for_offset()`).
 - While it is open, the grid ends at the keyboard top and dialogs are centered above it.
 
 ## Known limitations and open questions

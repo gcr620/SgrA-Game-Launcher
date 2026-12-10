@@ -293,6 +293,35 @@ def slide_offset(elapsed_ms, panel_height):
     return round(panel_height * remaining)
 
 
+def closing_offset(elapsed_ms, panel_height):
+    """How many pixels the keyboard has gone down, elapsed_ms after it started to close.
+    It starts in its place and ends fully hidden below the window, in the same
+    time as the opening. It leaves fast and slows down at the end, so the
+    keyboard gets out of the way at once."""
+    progress = min(1.0, max(0.0, elapsed_ms / ANIMATION_MS))   # from 0 (start) to 1 (end)
+    return round(panel_height * (1 - (1 - progress) ** 3))
+
+
+def opening_elapsed_for_offset(offset, panel_height):
+    """The opposite of slide_offset(): how many milliseconds into the opening
+    animation the keyboard is, when it is "offset" pixels below its place.
+    Used when the keyboard is opened again while it is still closing: the
+    opening continues from where it is, instead of jumping to the bottom."""
+    remaining = min(1.0, max(0.0, offset / panel_height))      # 1 = fully hidden, 0 = in place
+    progress = 1 - remaining ** (1 / 3)                        # undo the cube of slide_offset()
+    return round(progress * ANIMATION_MS)
+
+
+def closing_elapsed_for_offset(offset, panel_height):
+    """The opposite of closing_offset(): how many milliseconds into the closing
+    animation the keyboard is, when it has gone "offset" pixels down.
+    Used when the keyboard is closed while it is still opening: the closing
+    continues from where it is, instead of jumping back to its place first."""
+    done = min(1.0, max(0.0, offset / panel_height))           # 0 = in place, 1 = fully hidden
+    progress = 1 - (1 - done) ** (1 / 3)                       # undo the cube of closing_offset()
+    return round(progress * ANIMATION_MS)
+
+
 # ============================================================
 # Part 2: where the keys are on screen
 # ============================================================
